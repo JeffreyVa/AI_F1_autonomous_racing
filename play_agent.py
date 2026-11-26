@@ -1,20 +1,8 @@
-import gymnasium as gym
-import highway_env
 from stable_baselines3 import PPO
+from env_config import MODEL_PATH, make_env
 
-env = gym.make(
-    "racetrack-oval-v1",
-    render_mode="human",
-    config={
-        "action": {
-            "type": "ContinuousAction",
-            "longitudinal": True,
-            "lateral": True,
-            "dynamical": True,
-        }
-    },
-)
-model = PPO.load("ppo_f1_agent_collision_aware_2", env=env)
+env = make_env(render_mode="human")
+model = PPO.load(str(MODEL_PATH), env=env)
 
 try:
     obs, _ = env.reset(seed=0)

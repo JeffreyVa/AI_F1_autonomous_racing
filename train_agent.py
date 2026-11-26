@@ -2,10 +2,8 @@ import pprint
 
 import numpy as np
 import gymnasium as gym
-import highway_env
 from stable_baselines3 import PPO
-
-ENV_ID = "racetrack-oval-v1"
+from env_config import MODEL_DIR, MODEL_PATH, make_env
 
 import numpy as np
 import gymnasium as gym
@@ -40,22 +38,9 @@ class TrackReward(gym.Wrapper):
         return obs, reward, terminated, truncated, info 
 
 #render_mode="human" - to see gui
-env = TrackReward(gym.make(
-        ENV_ID,
-        config={
-            "action": {
-                "type": "ContinuousAction",
-                "longitudinal": True,
-                "lateral": True,
-                "dynamical": True,
-            }
-        },
-    ), w1=1.0, w3=10.0)
-model = PPO.load(
-    "ppo_f1_agent_collision_aware",
-    env=env,
-    custom_objects={"learning_rate": 3e-5},
-)
+env = make_env()
+env = TrackReward(env, w1=1.0, w3=10.0)
+model = PPO("MultiInputPolicy", env, verbose=1)
 
 print("=== Default config ===")
 pprint.pprint(env.unwrapped.config)
@@ -67,9 +52,10 @@ print("\n=== Action space ===")
 print(env.action_space)
 
 obs, info = env.reset(seed=0)
-print("\nObservation shape:", obs.shape)
+print("\nObservation shapes:", {key: value.shape for key, value in obs.items()})
 
-model.learn(total_timesteps=200_000)
-model.save("ppo_f1_agent_collision_aware_2")
+model.learn(total_timesteps=500_000)
+MODEL_DIR.mkdir(parents=True, exist_ok=True)
+model.save(str(MODEL_PATH))
 
 env.close()
