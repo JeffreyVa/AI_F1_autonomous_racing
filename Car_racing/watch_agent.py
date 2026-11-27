@@ -19,8 +19,8 @@ from gymnasium.wrappers import RecordVideo
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecFrameStack
 
-from plot_progress import latest_run
-from racing_env import (ACTION_REPEAT, ENV_ID, FRAME_STACK, AccelSteerAction, ActionRepeat,
+from Car_racing.plot_progress import latest_run
+from Car_racing.racing_env import (ACTION_REPEAT, ENV_ID, FRAME_STACK, AccelSteerAction, ActionRepeat,
                         PreprocessObservation, TrueScoreTracker)
 import gymnasium as gym
 

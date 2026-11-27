@@ -34,8 +34,8 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList, Check
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import VecNormalize
 
-from plot_progress import plot_run
-from racing_env import make_vec_env
+from Car_racing.plot_progress import plot_run
+from Car_racing.racing_env import make_vec_env
 
 EVAL_SEED = 10_000  # evaluation always uses the same set of tracks -> comparable scores over time
 
