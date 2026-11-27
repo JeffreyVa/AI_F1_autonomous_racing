@@ -40,7 +40,11 @@ class TrackReward(gym.Wrapper):
 #render_mode="human" - to see gui
 env = make_env()
 env = TrackReward(env, w1=1.0, w3=10.0)
-model = PPO("MultiInputPolicy", env, verbose=1)
+model = PPO.load(
+    str(MODEL_PATH),
+    env=env,
+    custom_objects={"learning_rate": 3e-5},
+)
 
 print("=== Default config ===")
 pprint.pprint(env.unwrapped.config)
@@ -54,7 +58,7 @@ print(env.action_space)
 obs, info = env.reset(seed=0)
 print("\nObservation shapes:", {key: value.shape for key, value in obs.items()})
 
-model.learn(total_timesteps=500_000)
+model.learn(total_timesteps=200_000, reset_num_timesteps=False)
 MODEL_DIR.mkdir(parents=True, exist_ok=True)
 model.save(str(MODEL_PATH))
 

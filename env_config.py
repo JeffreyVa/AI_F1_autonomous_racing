@@ -3,6 +3,7 @@ from pathlib import Path
 
 import gymnasium as gym
 import highway_env
+import numpy as np
 
 from combined_observation import RoadTrafficObservation
 
@@ -20,6 +21,28 @@ MODEL_DIR = Path(__file__).resolve().parent / "models"
 MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic"
 
 
+class SteeringRateLimit(gym.ActionWrapper):
+    def __init__(self, env, max_change_per_step=0.15):
+        super().__init__(env)
+        self.max_change_per_step = max_change_per_step
+        self.previous_steering = 0.0
+
+    def reset(self, **kwargs):
+        self.previous_steering = 0.0
+        return self.env.reset(**kwargs)
+
+    def action(self, action):
+        limited_action = np.asarray(action).copy()
+        steering = np.clip(
+            limited_action[1],
+            self.previous_steering - self.max_change_per_step,
+            self.previous_steering + self.max_change_per_step,
+        )
+        limited_action[1] = steering
+        self.previous_steering = float(steering)
+        return limited_action
+
+
 def make_env(render_mode=None):
     env_kwargs = {}
     if render_mode is not None:
@@ -30,4 +53,5 @@ def make_env(render_mode=None):
         config=deepcopy(ENV_CONFIG),
         **env_kwargs,
     )
-    return RoadTrafficObservation(env)
+    env = RoadTrafficObservation(env)
+    return SteeringRateLimit(env)
