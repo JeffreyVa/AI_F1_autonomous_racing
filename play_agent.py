@@ -1,8 +1,8 @@
 from stable_baselines3 import PPO
-from env_config import MODEL_PATH, make_env
+from env_config import FINETUNED_MODEL_PATH, make_env, MODEL_PATH
 
 env = make_env(render_mode="human")
-model = PPO.load(str(MODEL_PATH), env=env)
+model = PPO.load(str(FINETUNED_MODEL_PATH), env=env)
 
 try:
     obs, _ = env.reset(seed=0)

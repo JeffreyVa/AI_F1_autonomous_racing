@@ -18,11 +18,12 @@ ENV_CONFIG = {
     }
 }
 MODEL_DIR = Path(__file__).resolve().parent / "models"
-MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic"
+MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_2"
+FINETUNED_MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_3"
 
 
 class SteeringRateLimit(gym.ActionWrapper):
-    def __init__(self, env, max_change_per_step=0.15):
+    def __init__(self, env, max_change_per_step=0.6):
         super().__init__(env)
         self.max_change_per_step = max_change_per_step
         self.previous_steering = 0.0
