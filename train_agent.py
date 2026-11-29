@@ -3,11 +3,8 @@ import pprint
 import numpy as np
 import gymnasium as gym
 from stable_baselines3 import PPO
-from env_config import FINETUNED_MODEL_PATH, MODEL_DIR, MODEL_PATH, make_env
+from env_config import FINETUNED_MODEL_PATH, MODEL_PATH, make_env
 from highway_env.utils import are_polygons_intersecting
-
-import numpy as np
-import gymnasium as gym
 
 
 class TrackReward(gym.Wrapper):
@@ -62,29 +59,35 @@ class TrackReward(gym.Wrapper):
         )
         return obs, reward, terminated, truncated, info 
 
-#render_mode="human" - to see gui
-env = make_env()
-env = TrackReward(env, w1=1.0, w3=10.0)
-model = PPO.load(
-    str(MODEL_PATH),
-    env=env,
-    custom_objects={"learning_rate": 3e-5},
-)
 
-print("=== Default config ===")
-pprint.pprint(env.unwrapped.config)
+def main():
+    env = TrackReward(make_env(), w1=1.0, w3=10.0)
+    try:
+        model = PPO.load(
+            str(MODEL_PATH),
+            env=env,
+            custom_objects={"learning_rate": 3e-5},
+            device="cpu",
+        )
 
-print("\n=== Observation space ===")
-print(env.observation_space)
+        print("=== Default config ===")
+        pprint.pprint(env.unwrapped.config)
 
-print("\n=== Action space ===")
-print(env.action_space)
+        print("\n=== Observation space ===")
+        print(env.observation_space)
 
-obs, info = env.reset(seed=0)
-print("\nObservation shapes:", {key: value.shape for key, value in obs.items()})
+        print("\n=== Action space ===")
+        print(env.action_space)
 
-model.learn(total_timesteps=500_000, reset_num_timesteps=False)
-MODEL_DIR.mkdir(parents=True, exist_ok=True)
-model.save(str(FINETUNED_MODEL_PATH))
+        obs, _ = env.reset(seed=0)
+        print("\nObservation shapes:", {key: value.shape for key, value in obs.items()})
 
-env.close()
+        model.learn(total_timesteps=500_000, reset_num_timesteps=False)
+        FINETUNED_MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        model.save(str(FINETUNED_MODEL_PATH))
+    finally:
+        env.close()
+
+
+if __name__ == "__main__":
+    main()
