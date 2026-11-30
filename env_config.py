@@ -6,20 +6,27 @@ import highway_env
 import numpy as np
 
 from combined_observation import RoadTrafficObservation
+from collision_consistent_env import CollisionConsistentRacetrackEnvOval
 
 
-ENV_ID = "racetrack-oval-v1"
+ENV_ID = "racetrack-oval-collision-consistent-v0"
+if ENV_ID not in gym.registry:
+    gym.register(
+        id=ENV_ID,
+        entry_point=CollisionConsistentRacetrackEnvOval,
+    )
 ENV_CONFIG = {
     "action": {
         "type": "ContinuousAction",
         "longitudinal": True,
         "lateral": True,
         "dynamical": True,
-    }
+    },
+    "other_vehicles": 3,
 }
 MODEL_DIR = Path(__file__).resolve().parent / "models"
-MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_2"
-FINETUNED_MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_3"
+MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_6"
+FINETUNED_MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_7"
 
 
 class SteeringRateLimit(gym.ActionWrapper):

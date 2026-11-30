@@ -5,7 +5,7 @@ env = make_env(render_mode="human")
 model = PPO.load(str(FINETUNED_MODEL_PATH), env=env)
 
 try:
-    obs, _ = env.reset(seed=0)
+    obs, _ = env.reset(seed=3)
     while True:
         action, _ = model.predict(obs, deterministic=True)
         obs, reward, terminated, truncated, info = env.step(action)
