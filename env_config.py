@@ -25,8 +25,8 @@ ENV_CONFIG = {
     "other_vehicles": 3,
 }
 MODEL_DIR = Path(__file__).resolve().parent / "models"
-MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_6"
-FINETUNED_MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_7"
+MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_8"
+FINETUNED_MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_8"
 
 
 class SteeringRateLimit(gym.ActionWrapper):

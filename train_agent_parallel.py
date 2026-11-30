@@ -8,7 +8,7 @@ from env_config import FINETUNED_MODEL_PATH, MODEL_DIR, MODEL_PATH, make_env
 from train_agent import TrackReward
 
 
-EVALUATION_SEEDS = range(1000, 1020)
+EVALUATION_SEEDS = range(1000, 1050)
 
 
 def make_training_env():
