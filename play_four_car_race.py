@@ -1,153 +1,65 @@
-from copy import deepcopy
+"""Watch a four-car race. Each car can be driven by a different model.
 
-import gymnasium as gym
+Cars that crash or leave the track retire and the race continues until the
+time limit (or every car is out). Prints the final classification.
+"""
 import numpy as np
-from highway_env.vehicle.objects import Landmark
-from stable_baselines3 import PPO
 
-from collision_consistent_env import CollisionConsistentRacetrackEnvOval
-from env_config import (
-    FINETUNED_MODEL_PATH,
-    OBSERVATION,
-    SteeringRateLimit,
-    build_env_config,
-)
+from env_config import MODEL_DIR, OBSERVATION, SteeringRateLimit
 from observations import wrap_observation
+from race_env import CAR_COUNT, RaceEnv, load_policy, observe_for_car, race_config
+from race_evaluation import RACE_MODEL_PATH
 
 
-CAR_COUNT = 4
-TRACK_LENGTH = 150
-START_LINE_LONGITUDINAL = 55.0
-START_GRID = ((0, 42.0), (1, 36.0), (0, 30.0), (1, 24.0))
-RACE_CONFIG = build_env_config(
-    controlled_vehicles=CAR_COUNT,
-    other_vehicles=0,
-    no_lanes=2,
-    length=TRACK_LENGTH,
-)
-
-
-class StartLine(Landmark):
-    LENGTH = 10.0
-    WIDTH = 0.6
-
-    def __init__(self, road):
-        super().__init__(
-            road,
-            position=[START_LINE_LONGITUDINAL, 2.5],
-            heading=np.pi / 2,
-        )
-        self.collidable = False
-        self.solid = False
-        self.check_collisions = False
-
-
-class FourCarRaceEnv(CollisionConsistentRacetrackEnvOval):
-    def define_spaces(self):
-        super().define_spaces()
-        self.action_space = gym.spaces.Box(
-            low=-1.0,
-            high=1.0,
-            shape=(CAR_COUNT, 2),
-            dtype=np.float32,
-        )
-
-    def _make_road(self):
-        super()._make_road()
-        self.road.objects.append(StartLine(self.road))
-
-    def _make_vehicles(self):
-        self.controlled_vehicles = []
-        for lane, longitudinal in START_GRID:
-            vehicle = self.action_type.vehicle_class.make_on_lane(
-                self.road,
-                ("a", "b", lane),
-                longitudinal=longitudinal,
-                speed=0.0,
-            )
-            self.controlled_vehicles.append(vehicle)
-            self.road.vehicles.append(vehicle)
-
-    def step(self, actions):
-        actions = np.asarray(actions, dtype=np.float32)
-        if actions.shape != self.action_space.shape:
-            raise ValueError(
-                f"Expected actions with shape {self.action_space.shape}, "
-                f"got {actions.shape}"
-            )
-
-        for vehicle, action in zip(self.controlled_vehicles[1:], actions[1:]):
-            vehicle.act(self.action_type.get_action(action))
-
-        return super().step(actions[0])
-
-    def _is_terminated(self):
-        if self.config["terminate_off_road"]:
-            return any(
-                vehicle.crashed or not vehicle.on_road
-                for vehicle in self.controlled_vehicles
-            )
-        return any(vehicle.crashed for vehicle in self.controlled_vehicles)
-
-
-def observe_for_car(env, car_index):
-    base_env = env.unwrapped
-    original_order = base_env.controlled_vehicles
-    base_env.controlled_vehicles = [
-        original_order[car_index],
-        *original_order[:car_index],
-        *original_order[car_index + 1 :],
-    ]
-    try:
-        raw_observation = base_env.observation_type.observe()
-        return env.observation(raw_observation)
-    finally:
-        base_env.controlled_vehicles = original_order
+BEST_SOLO_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_3011k.zip"
+# One model per car, in grid order (car 1 starts on pole). Mix models to
+# compare driving styles, e.g. a cautious and an aggressive snapshot.
+CAR_MODELS = [
+    RACE_MODEL_PATH.with_suffix(".zip"),
+    BEST_SOLO_MODEL,
+    BEST_SOLO_MODEL,
+    BEST_SOLO_MODEL,
+]
+RACE_SEED = 3
 
 
 def main():
-    model = PPO.load(str(FINETUNED_MODEL_PATH), device="cpu")
-    base_env = FourCarRaceEnv(
-        config=deepcopy(RACE_CONFIG),
-        render_mode="human",
-    )
+    models = []
+    for path in CAR_MODELS:
+        if not path.exists():
+            print(f"{path.name} not found, using {BEST_SOLO_MODEL.name} instead")
+            path = BEST_SOLO_MODEL
+        models.append((path.name, load_policy(path)))
+    if len(models) != CAR_COUNT:
+        raise ValueError(f"CAR_MODELS needs {CAR_COUNT} entries, got {len(models)}")
+
+    base_env = RaceEnv(config=race_config(), render_mode="human", race_until="all_out")
     env = wrap_observation(base_env, OBSERVATION)
     steering_limiters = [SteeringRateLimit(env) for _ in range(CAR_COUNT)]
 
     try:
-        env.reset(seed=3)
-        observations = [
-            observe_for_car(env, index) for index in range(CAR_COUNT)
-        ]
+        env.reset(seed=RACE_SEED)
         terminated = truncated = False
         while not (terminated or truncated):
-            actions = []
-            for index, observation in enumerate(observations):
-                action, _ = model.predict(observation, deterministic=True)
-                actions.append(steering_limiters[index].action(action))
+            actions = np.zeros((CAR_COUNT, 2), dtype=np.float32)
+            for index, (_, model) in enumerate(models):
+                if base_env.retired[index]:
+                    continue
+                action, _ = model.predict(observe_for_car(env, index), deterministic=True)
+                actions[index] = steering_limiters[index].action(action)
+            _, _, terminated, truncated, info = env.step(actions)
 
-            _, _, terminated, truncated, _ = env.step(
-                np.asarray(actions, dtype=np.float32)
+        print("Race over:", "time limit" if truncated else "every car retired")
+        for place, index in enumerate(info["race"]["classification"], start=1):
+            car = base_env.controlled_vehicles[index]
+            status = "crashed" if car.crashed else "off track" if base_env.retired[index] else "running"
+            print(
+                f"  P{place}: car {index + 1} ({models[index][0]}), "
+                f"{base_env.progress[index] / 1000:.2f} km, {status}"
             )
-            if not (terminated or truncated):
-                observations = [
-                    observe_for_car(env, index) for index in range(CAR_COUNT)
-                ]
-
-        crashed = [
-            index + 1
-            for index, vehicle in enumerate(base_env.controlled_vehicles)
-            if vehicle.crashed
-        ]
-        off_road = [
-            index + 1
-            for index, vehicle in enumerate(base_env.controlled_vehicles)
-            if not vehicle.on_road
-        ]
-        reason = "time limit" if truncated else "crash/off-road"
         print(
-            f"Race ended ({reason}); crashed cars: {crashed or 'none'}, "
-            f"off-road cars: {off_road or 'none'}"
+            f"Car 1 overtakes: {info['race']['overtakes']}, "
+            f"times overtaken: {info['race']['times_overtaken']}"
         )
     finally:
         env.close()

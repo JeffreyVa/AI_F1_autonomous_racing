@@ -18,11 +18,19 @@ All commands below assume the virtual environment is active (or prefix them with
 | Run the tests | `python -m unittest discover -s tests -t tests` |
 | Train (8 parallel envs; creates the model if missing, otherwise continues it) | `python train_agent_parallel.py` |
 | Evaluate the current model (crash / off-road / finished rate, avg speed, km per crash / off-road) | `python evaluation.py` |
+| Evaluate snapshots with and without noise and add them to the log | `python evaluation.py --log models/ppo_f1_agent_rays_1505k.zip models/...` |
 | Watch one car race against traffic | `python play_agent.py` |
-| Watch four copies of the model race each other | `python play_four_car_race.py` |
+| Train the race model (car 1 learns, cars 2-4 driven by saved models) | `python train_race.py` |
+| Race a model against fixed opponents (position, wins, overtakes) | `python race_evaluation.py` |
+| Watch a four-car race (each car can use a different model) | `python play_four_car_race.py` |
 | Look at the raw highway-env racetrack | `python explore_env.py` |
 
 Each training run does `TOTAL_TIMESTEPS` steps, then saves the model and prints evaluation stats before and after. Run it repeatedly to keep training the same model.
+
+### Training log
+After each run, the new snapshot is evaluated twice, without noise (the car's best guess) and with noise (the random action noise used in training). Both results are appended as one row to `results/training_log.csv`, along with the run's learning rate, gamma, penalties and `RUN_LABEL`. Columns starting `det_` are without noise; `noisy_` are with noise. The file isn't gitignored, so it can be committed and used for plots in the report.
+
+Older snapshots can be added with `python evaluation.py --log <model files>`. Their settings columns are left blank, since the model files don't record them. Each model takes a few minutes to evaluate.
 
 ### Snapshots
 Every run saves two files:
@@ -38,6 +46,8 @@ To go back to an earlier snapshot, copy it over the latest file:
 ```bash
 cp models/ppo_f1_agent_rays_502k.zip models/ppo_f1_agent_rays.zip
 ```
+
+`evaluate_model(model, deterministic=False)` evaluates with the same random action noise used in training. It shows how well a model copes with small mistakes.
 
 To evaluate or watch a snapshot without replacing the latest model, temporarily point `MODEL_PATH` in `env_config.py` at it.
 
@@ -83,13 +93,15 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 ### Training (`train_agent_parallel.py`, top of file)
 | Value | Default | Meaning |
 |---|---|---|
-| `TOTAL_TIMESTEPS` | `200_000` | Steps per run. A fresh model probably needs a few million in total. |
+| `TOTAL_TIMESTEPS` | `500_000` | Steps per run. A fresh model probably needs a few million in total. |
 | `N_ENVS` | `8` | Parallel simulator processes. |
 | `CRASH_PENALTY` | `10.0` | Penalty for hitting another car. A crash also ends the episode, which is usually the bigger cost. Good knob for risk-vs-reward experiments (e.g. 10 / 50 / 100). |
 | `OFF_TRACK_PENALTY` | `10.0` | Penalty for leaving the track (also ends the episode). |
 | `PROGRESS_WEIGHT` | `1.0` | Reward per metre driven forward. |
+| `GAMMA` | `0.99` | Discount factor: how far ahead the car plans (about `1 / (1 - GAMMA)` steps; 0.99 = 100 steps = 20 s, 0.995 = 40 s). Higher means a crash costs more of the future, so it's the main risk-vs-reward knob. Changing the penalties barely matters by comparison. |
+| `RUN_LABEL` | `""` | Added to the snapshot name (`..._2007k_gamma0.995.zip`), so runs that branch from the same model don't overwrite each other. Use `""` for no label. |
 | `NEW_MODEL_KWARGS` | lr `3e-4`, `ent_coef` `0.005` | PPO settings for a brand-new model. `ent_coef` keeps the car exploring; with 0 the steering noise collapses and it stops trying new moves. |
-| `FINETUNE_OVERRIDES` | lr `1e-5` | Settings used when continuing an existing model. Raise the learning rate (e.g. `3e-4`) while the model is still young; `1e-5` barely changes it. |
+| `FINETUNE_OVERRIDES` | lr `1e-4`, `gamma` `GAMMA` | Settings used when continuing an existing model. Use `3e-4` while the model is still young; `1e-5` barely changes it. |
 
 ### Observation details
 | Value | File | Default | Meaning |
@@ -105,11 +117,49 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 |---|---|---|
 | `EVALUATION_SEEDS` | `range(1000, 1050)` | Fixed episodes used for evaluation, so results are comparable between runs. |
 
-### Four-car race (`play_four_car_race.py`)
-| Value | Default | Meaning |
-|---|---|---|
-| `START_GRID` | 4 cars, staggered over 2 lanes | `(lane, position)` of each car at the start. |
-| `RACE_CONFIG` | 2 lanes, `length=150` | Track used for the race. Note it differs from training (3 lanes), which the model hasn't seen. |
+### Four-car race
+| Value | File | Default | Meaning |
+|---|---|---|---|
+| `RACE_LANES`, `TRACK_LENGTH` | `race_env.py` | `3`, `100` | Race track. Same as single-car training, so solo models carry over. |
+| `RACE_DURATION` | `race_env.py` | `120` s | Race length (600 decisions, about 8 laps). |
+| `START_GRID` | `race_env.py` | 4 cars, staggered over 2 lanes | `(lane, position)` of each grid slot, pole first. |
+| `START_MODEL` | `train_race.py` | `..._best_3011k.zip` | Model the race model starts from on its first run. |
+| `OPPONENT_POOL` | `train_race.py` | `["self", START_MODEL]` | Models that drive cars 2-4 in training; each car picks one at random every race. `"self"` is a copy of the learner from the start of the run (self-play). |
+| `CRASH_PENALTY`, `OFF_TRACK_PENALTY`, `GAMMA`, `FINETUNE_OVERRIDES`, `RUN_LABEL` | `train_race.py` | `10`, `10`, `0.99`, lr `1e-4`, `""` | Same meaning as in single-car training. |
+| `EVALUATION_OPPONENTS` | `race_evaluation.py` | `[..._best_3011k.zip]` | Fixed opponents for race evaluation, so results stay comparable between runs. |
+| `RACE_SEEDS` | `race_evaluation.py` | `range(2000, 2040)` | 40 races; the seed also picks the learner's starting slot. |
+| `CAR_MODELS` | `play_four_car_race.py` | race model + 3 × best solo | One model per car when watching a race. |
+
+## Four-car race
+
+**How it works** (`race_env.py`)
+- Four cars start from a staggered grid at standstill.
+- A car that crashes or leaves the track retires: it's removed and the race goes on.
+- Positions are by distance driven. Retired cars are classified behind every car still racing.
+- An overtake counts when the learner passes a car that is still racing. A car retiring in front doesn't count.
+
+**Training** (`train_race.py`)
+- Car 1 is the learner, trained with PPO exactly as in single-car training (same reward: progress, minus crash and off-track penalties).
+- Cars 2-4 are driven by models from `OPPONENT_POOL`.
+- The learner starts from a random grid slot each race, so it has to work its way through traffic.
+- The first run starts from `START_MODEL`. Later runs continue `models/ppo_f1_agent_rays_race.zip`, saving snapshots as `ppo_f1_agent_rays_race_<steps>k.zip`.
+
+**Evaluation** (`race_evaluation.py`): races the model 40 times against `EVALUATION_OPPONENTS`. It reports:
+- crash, off-road and finish rate
+- speed and km per race
+- average finishing position and win rate
+- positions gained from the start
+- overtakes made and times overtaken per race
+
+After each training run, both versions (with and without noise) are appended to `results/race_log.csv`. Other snapshots can be added with:
+
+```bash
+python race_evaluation.py --log models/<file>.zip
+```
+
+**Risk-vs-reward experiments**
+- Put snapshots with different driving styles in `OPPONENT_POOL` or `CAR_MODELS`, e.g. the cautious `..._1505k.zip` and the aggressive `..._3512k_lr1e-4_pen10.zip`.
+- Train or race against them, then compare position, wins and crash rate.
 
 ## Example experiment: compare observations
 

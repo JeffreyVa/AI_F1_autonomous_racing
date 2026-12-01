@@ -5,7 +5,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv
 from env_config import FINETUNED_MODEL_PATH, MODEL_DIR, MODEL_PATH, make_env
-from evaluation import evaluate_model
+from evaluation import LOG_PATH, append_to_log, evaluate_both, evaluate_model
 from train_agent import TrackReward
 
 
@@ -18,18 +18,29 @@ PROGRESS_WEIGHT = 1.0  # reward per metre driven along the track
 OFF_TRACK_PENALTY = 10.0
 CRASH_PENALTY = 10.0
 
+# Discount factor: how far ahead the car "looks" (about 1 / (1 - GAMMA)
+# steps). 0.99 ~ 100 steps (20 s), 0.995 ~ 200 steps (40 s). Higher makes
+# a crash cost more of the future, so the car should take fewer risks.
+GAMMA = 0.99  # SB3 default
+
+# Added to snapshot names so runs branching from the same model don't
+# overwrite each other, e.g. "gamma0.995" -> ppo_f1_agent_rays_2007k_gamma0.995.zip.
+RUN_LABEL = "lr3e-5_pen10"
+
 # Used when MODEL_PATH does not exist yet (fresh model).
 NEW_MODEL_KWARGS = {
     "learning_rate": 3e-4,
     "n_steps": 256,
     "batch_size": 64,
     "ent_coef": 0.005,  # keep exploring so swerves can be discovered
+    "gamma": GAMMA,
 }
 # Overrides applied when continuing an existing model.
 FINETUNE_OVERRIDES = {
-    "learning_rate": 3e-4,
+    "learning_rate": 3e-5,
     "n_steps": 256,
     "batch_size": 64,
+    "gamma": GAMMA,
 }
 
 
@@ -42,15 +53,16 @@ def make_training_env():
     )
 
 
-def snapshot_path(num_timesteps):
-    """models/<model name>_<total steps in thousands>k.zip"""
-    return MODEL_DIR / f"{MODEL_PATH.name}_{round(num_timesteps / 1000)}k.zip"
+def snapshot_path(num_timesteps, label="", model_path=MODEL_PATH):
+    """models/<model name>_<total steps in thousands>k[_<label>].zip"""
+    suffix = f"_{label}" if label else ""
+    return MODEL_DIR / f"{model_path.name}_{round(num_timesteps / 1000)}k{suffix}.zip"
 
 
-def back_up_existing_model(model):
+def back_up_existing_model(model, model_path=MODEL_PATH):
     """Keep a snapshot of the model as loaded, before this run changes it."""
-    source = MODEL_PATH.with_suffix(".zip")
-    target = snapshot_path(model.num_timesteps)
+    source = model_path.with_suffix(".zip")
+    target = snapshot_path(model.num_timesteps, model_path=model_path)
     if source.exists() and not target.exists():
         shutil.copy2(source, target)
         print(f"Backed up {source.name} -> {target.name}")
@@ -109,13 +121,28 @@ def main():
         model.learn(total_timesteps=TOTAL_TIMESTEPS, reset_num_timesteps=False)
         MODEL_DIR.mkdir(parents=True, exist_ok=True)
         model.save(str(FINETUNED_MODEL_PATH))  # latest, used by other scripts
-        snapshot = snapshot_path(model.num_timesteps)
+        snapshot = snapshot_path(model.num_timesteps, RUN_LABEL)
         model.save(str(snapshot))  # permanent copy of this point in training
         print(f"Saved {FINETUNED_MODEL_PATH.name}.zip and snapshot {snapshot.name}")
 
-        trained = evaluate_model(model)
+        trained, trained_noisy = evaluate_both(model)
         print(f"\nEvaluation before training: {baseline}")
         print(f"Evaluation after training:  {trained}")
+        print(f"After training, with noise: {trained_noisy}")
+        append_to_log(
+            snapshot.stem,
+            model.num_timesteps,
+            trained,
+            trained_noisy,
+            settings={
+                "learning_rate": model.learning_rate,
+                "gamma": model.gamma,
+                "crash_penalty": CRASH_PENALTY,
+                "off_track_penalty": OFF_TRACK_PENALTY,
+                "run_label": RUN_LABEL,
+            },
+        )
+        print(f"Logged to {LOG_PATH}")
     finally:
         env.close()
 

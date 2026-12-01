@@ -1,0 +1,293 @@
+"""Four-car race on the training oval.
+
+RaceEnv runs the race itself: every car gets its own action each step, a
+car that crashes or leaves the track retires (it's removed from the road
+and the race goes on), and positions and overtakes are tracked.
+
+For training, OpponentDrivers turns the race into a normal single-car env:
+car 0 is the learner, and cars 1-3 are driven by saved models. The learner
+can then be trained with the usual PPO setup (see train_race.py).
+"""
+from copy import deepcopy
+
+import gymnasium as gym
+import numpy as np
+from highway_env.vehicle.objects import Landmark
+
+from collision_consistent_env import CollisionConsistentRacetrackEnvOval
+from env_config import OBSERVATION, SteeringRateLimit, build_env_config
+from observations import wrap_observation
+
+
+# ---- Race settings ---------------------------------------------------------
+CAR_COUNT = 4
+RACE_LANES = 3  # same track as single-car training, so solo models transfer
+TRACK_LENGTH = 100  # length of the straights (highway-env default, as in training)
+RACE_DURATION = 120  # seconds (600 decisions); ~8 laps at 27 m/s
+START_LINE_LONGITUDINAL = 55.0
+# (lane, metres along the start straight), pole position first.
+START_GRID = ((0, 42.0), (1, 36.0), (0, 30.0), (1, 24.0))
+
+
+def race_config(observation=None, **overrides):
+    settings = {
+        "controlled_vehicles": CAR_COUNT,
+        "other_vehicles": 0,
+        "no_lanes": RACE_LANES,
+        "length": TRACK_LENGTH,
+        "duration": RACE_DURATION,
+    }
+    settings.update(overrides)
+    return build_env_config(observation, **settings)
+
+
+RACE_CONFIG = race_config()
+
+
+class StartLine(Landmark):
+    """Painted line across the start straight; cars drive over it."""
+
+    WIDTH = 0.6
+
+    def __init__(self, road, position, length):
+        super().__init__(road, position=position, heading=np.pi / 2)
+        self.LENGTH = length
+        self.collidable = False
+        self.solid = False
+        self.check_collisions = False
+
+
+class RaceEnv(CollisionConsistentRacetrackEnvOval):
+    """Several cars racing, each controlled by its own action.
+
+    Car 0 is the "ego": env.vehicle, the car the observation describes.
+    step() takes actions of shape (car_count, 2), one row per car.
+
+    race_until: "ego_out" ends the episode when car 0 retires (training);
+                "all_out" runs until every car has retired or time is up.
+    random_grid: start car 0 from a random grid slot each reset, so it has
+                 to learn to race from anywhere, not just from pole.
+    """
+
+    def __init__(self, config=None, render_mode=None, race_until="ego_out",
+                 random_grid=False):
+        if race_until not in ("ego_out", "all_out"):
+            raise ValueError(f"race_until must be 'ego_out' or 'all_out', got {race_until!r}")
+        self.race_until = race_until
+        self.random_grid = random_grid
+        self.retired = []
+        self.progress = np.zeros(0)
+        self.grid_slots = []
+        self.overtakes = 0
+        self.times_overtaken = 0
+        super().__init__(config=deepcopy(config or RACE_CONFIG), render_mode=render_mode)
+
+    @property
+    def car_count(self):
+        return self.config["controlled_vehicles"]
+
+    def define_spaces(self):
+        super().define_spaces()
+        self.action_space = gym.spaces.Box(
+            low=-1.0, high=1.0, shape=(self.car_count, 2), dtype=np.float32
+        )
+
+    def _make_road(self):
+        super()._make_road()
+        network = self.road.network
+        first = network.get_lane(("a", "b", 0))
+        last = network.get_lane(("a", "b", self.config["no_lanes"] - 1))
+        centre = (
+            first.position(START_LINE_LONGITUDINAL, 0.0)
+            + last.position(START_LINE_LONGITUDINAL, 0.0)
+        ) / 2
+        width = first.width_at(START_LINE_LONGITUDINAL) * self.config["no_lanes"]
+        self.road.objects.append(StartLine(self.road, centre, width))
+
+    def _make_vehicles(self):
+        if self.car_count > len(START_GRID):
+            raise ValueError(f"START_GRID only has {len(START_GRID)} slots")
+        slots = list(range(self.car_count))
+        if self.random_grid:
+            slots = list(self.np_random.permutation(self.car_count))
+        self.grid_slots = slots
+        self.controlled_vehicles = []
+        for slot in slots:
+            lane, longitudinal = START_GRID[slot]
+            vehicle = self.action_type.vehicle_class.make_on_lane(
+                self.road, ("a", "b", lane), longitudinal=longitudinal, speed=0.0
+            )
+            self.controlled_vehicles.append(vehicle)
+            self.road.vehicles.append(vehicle)
+        self.retired = [False] * self.car_count
+        # Distance along the track; starts at the grid position so the
+        # order at the start matches the grid.
+        self.progress = np.array([START_GRID[slot][1] for slot in slots], dtype=float)
+        self.overtakes = 0
+        self.times_overtaken = 0
+
+    def _car_is_out(self, vehicle):
+        if vehicle.crashed:
+            return True
+        return self.config["terminate_off_road"] and not vehicle.on_road
+
+    def step(self, actions):
+        actions = np.asarray(actions, dtype=np.float32)
+        if actions.shape != self.action_space.shape:
+            raise ValueError(
+                f"Expected actions with shape {self.action_space.shape}, got {actions.shape}"
+            )
+        cars = self.controlled_vehicles
+        for index in range(1, self.car_count):
+            if not self.retired[index]:
+                cars[index].act(self.action_type.get_action(actions[index]))
+
+        before = [(car.position.copy(), car.heading) for car in cars]
+        racing_before = [not out for out in self.retired]
+        ahead_before = self.progress[0] > self.progress
+
+        obs, reward, terminated, truncated, info = super().step(actions[0])
+
+        for index, car in enumerate(cars):
+            if not racing_before[index]:
+                continue
+            position, heading = before[index]
+            forward = np.array([np.cos(heading), np.sin(heading)])
+            self.progress[index] += float(np.dot(car.position - position, forward))
+
+        for index, car in enumerate(cars):
+            if racing_before[index] and self._car_is_out(car):
+                self.retired[index] = True
+                if car in self.road.vehicles:
+                    self.road.vehicles.remove(car)
+
+        # A pass only counts while both cars are still racing, so a car
+        # retiring in front of the ego isn't an overtake.
+        if not self.retired[0]:
+            ahead_after = self.progress[0] > self.progress
+            for index in range(1, self.car_count):
+                if not (racing_before[index] and not self.retired[index]):
+                    continue
+                if ahead_after[index] and not ahead_before[index]:
+                    self.overtakes += 1
+                elif ahead_before[index] and not ahead_after[index]:
+                    self.times_overtaken += 1
+
+        if self.race_until == "all_out":
+            terminated = all(self.retired)
+        info["race"] = self.race_info()
+        return obs, reward, terminated, truncated, info
+
+    def classification(self):
+        """Car indices in race order: cars still racing by distance, then retired ones."""
+        return sorted(
+            range(self.car_count),
+            key=lambda index: (not self.retired[index], self.progress[index]),
+            reverse=True,
+        )
+
+    def race_info(self):
+        order = self.classification()
+        return {
+            "classification": order,
+            "ego_position": order.index(0) + 1,
+            "start_position": int(self.grid_slots[0]) + 1,
+            "overtakes": self.overtakes,
+            "times_overtaken": self.times_overtaken,
+            "retired": list(self.retired),
+        }
+
+
+def observe_for_car(env, car_index):
+    """Policy observation from car `car_index`'s point of view.
+
+    env is the observation wrapper around a RaceEnv. Observations always
+    describe car 0, so the cars are briefly reordered.
+    """
+    base_env = env.unwrapped
+    original_order = base_env.controlled_vehicles
+    base_env.controlled_vehicles = [
+        original_order[car_index],
+        *original_order[:car_index],
+        *original_order[car_index + 1 :],
+    ]
+    try:
+        raw_observation = base_env.observation_type.observe()
+        return env.observation(raw_observation)
+    finally:
+        base_env.controlled_vehicles = original_order
+
+
+_POLICY_CACHE = {}
+
+
+def load_policy(path):
+    """Load a saved model once per process (opponents reuse it)."""
+    key = str(path)
+    if key not in _POLICY_CACHE:
+        import torch
+        from stable_baselines3 import PPO
+
+        torch.set_num_threads(1)  # many env processes run at once
+        _POLICY_CACHE[key] = PPO.load(key, device="cpu")
+    return _POLICY_CACHE[key]
+
+
+class OpponentDrivers(gym.Wrapper):
+    """Cars 1..n-1 are driven by saved models; the outside world drives car 0.
+
+    Each reset, every opponent picks a model at random from opponent_pool,
+    so the learner faces a mix of driving styles.
+    """
+
+    def __init__(self, env, opponent_pool, deterministic=True):
+        super().__init__(env)
+        if not opponent_pool:
+            raise ValueError("opponent_pool needs at least one model path")
+        self.opponent_pool = [str(path) for path in opponent_pool]
+        self.deterministic = deterministic
+        self.car_count = env.unwrapped.car_count
+        self.action_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32)
+        self.limiters = [SteeringRateLimit(env) for _ in range(self.car_count)]
+        self.drivers = [None] * self.car_count
+        self.driver_paths = [None] * self.car_count
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        rng = self.env.unwrapped.np_random
+        for index in range(1, self.car_count):
+            path = self.opponent_pool[int(rng.integers(len(self.opponent_pool)))]
+            self.driver_paths[index] = path
+            self.drivers[index] = load_policy(path)
+        for limiter in self.limiters:
+            limiter.previous_steering = 0.0
+        return obs, info
+
+    def step(self, action):
+        base_env = self.env.unwrapped
+        actions = np.zeros((self.car_count, 2), dtype=np.float32)
+        actions[0] = action
+        for index in range(1, self.car_count):
+            if base_env.retired[index]:
+                continue
+            observation = observe_for_car(self.env, index)
+            opponent_action, _ = self.drivers[index].predict(
+                observation, deterministic=self.deterministic
+            )
+            actions[index] = self.limiters[index].action(opponent_action)
+        return self.env.step(actions)
+
+
+def make_race_env(opponent_pool, render_mode=None, observation=None,
+                  race_until="ego_out", random_grid=True, deterministic_opponents=True):
+    """Single-car view of a race: car 0 is controlled, the rest by opponent_pool."""
+    observation = observation or OBSERVATION
+    base_env = RaceEnv(
+        config=race_config(observation),
+        render_mode=render_mode,
+        race_until=race_until,
+        random_grid=random_grid,
+    )
+    env = wrap_observation(base_env, observation)
+    env = OpponentDrivers(env, opponent_pool, deterministic=deterministic_opponents)
+    return SteeringRateLimit(env)
