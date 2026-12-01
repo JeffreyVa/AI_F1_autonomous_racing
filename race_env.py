@@ -24,9 +24,18 @@ CAR_COUNT = 4
 RACE_LANES = 3  # same track as single-car training, so solo models transfer
 TRACK_LENGTH = 100  # length of the straights (highway-env default, as in training)
 RACE_DURATION = 120  # seconds (600 decisions); ~8 laps at 27 m/s
-START_LINE_LONGITUDINAL = 55.0
-# (lane, metres along the start straight), pole position first.
-START_GRID = ((0, 42.0), (1, 36.0), (0, 30.0), (1, 24.0))
+START_LINE_LONGITUDINAL = 66.0
+# (lane, metres along the start straight), pole position first. 12 m between
+# slots: with 6 m, the solo models swerve around the cars ahead and run off.
+START_GRID = ((0, 60.0), (1, 48.0), (0, 36.0), (1, 24.0))
+START_SPEED = 0.0  # m/s; 0 = standing start
+# Car colours when watching, car 1 first (crashed cars are removed, so red is free).
+CAR_COLORS = ((50, 200, 0), (30, 120, 255), (255, 150, 0), (180, 60, 220))
+CAR_COLOR_NAMES = ("green", "blue", "orange", "purple")
+# How hard a speed-capped car brakes per m/s over its cap (1.0 = full brake).
+SPEED_CAP_GAIN = 0.5
+# Fixed camera: window size in pixels; the zoom is chosen to fit the track.
+SCREEN_SIZE = (1000, 620)
 
 
 def race_config(observation=None, **overrides):
@@ -36,6 +45,8 @@ def race_config(observation=None, **overrides):
         "no_lanes": RACE_LANES,
         "length": TRACK_LENGTH,
         "duration": RACE_DURATION,
+        "screen_width": SCREEN_SIZE[0],
+        "screen_height": SCREEN_SIZE[1],
     }
     settings.update(overrides)
     return build_env_config(observation, **settings)
@@ -67,14 +78,23 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
                 "all_out" runs until every car has retired or time is up.
     random_grid: start car 0 from a random grid slot each reset, so it has
                  to learn to race from anywhere, not just from pole.
+    start_slots: fixed grid slot for each car, e.g. [3, 0, 1, 2] starts
+                 car 0 last (ignored when random_grid is set).
+    speed_caps:  per-car top speed in m/s (None = no cap); reset to no caps
+                 on every reset, so set it after reset().
+    The camera shows the whole track instead of following car 0.
     """
 
     def __init__(self, config=None, render_mode=None, race_until="ego_out",
-                 random_grid=False):
+                 random_grid=False, start_slots=None):
         if race_until not in ("ego_out", "all_out"):
             raise ValueError(f"race_until must be 'ego_out' or 'all_out', got {race_until!r}")
         self.race_until = race_until
         self.random_grid = random_grid
+        self.start_slots = list(start_slots) if start_slots is not None else None
+        self.speed_caps = []
+        self.track_centre = np.zeros(2)
+        self.track_size = np.ones(2)
         self.retired = []
         self.progress = np.zeros(0)
         self.grid_slots = []
@@ -104,22 +124,56 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
         width = first.width_at(START_LINE_LONGITUDINAL) * self.config["no_lanes"]
         self.road.objects.append(StartLine(self.road, centre, width))
 
+        edges = np.array(
+            [
+                lane.position(s, side * lane.width_at(s) / 2)
+                for to_nodes in network.graph.values()
+                for lanes in to_nodes.values()
+                for lane in lanes
+                for s in np.linspace(0.0, lane.length, 10)
+                for side in (-1.0, 1.0)
+            ]
+        )
+        self.track_centre = (edges.min(axis=0) + edges.max(axis=0)) / 2
+        self.track_size = edges.max(axis=0) - edges.min(axis=0)
+
+    def render(self):
+        """Draw the whole track from a fixed camera instead of following car 0."""
+        if self.viewer is None and self.render_mode is not None:
+            from highway_env.envs.common.graphics import EnvViewer
+
+            margin = 0.92
+            self.config["scaling"] = margin * min(
+                self.config["screen_width"] / self.track_size[0],
+                self.config["screen_height"] / self.track_size[1],
+            )
+            self.config["centering_position"] = [0.5, 0.5]
+            self.viewer = EnvViewer(self)
+            self.viewer.window_position = lambda: self.track_centre
+        return super().render()
+
     def _make_vehicles(self):
         if self.car_count > len(START_GRID):
             raise ValueError(f"START_GRID only has {len(START_GRID)} slots")
         slots = list(range(self.car_count))
         if self.random_grid:
-            slots = list(self.np_random.permutation(self.car_count))
+            slots = [int(slot) for slot in self.np_random.permutation(self.car_count)]
+        elif self.start_slots is not None:
+            if sorted(self.start_slots) != slots:
+                raise ValueError(f"start_slots must use each of {slots} once")
+            slots = list(self.start_slots)
         self.grid_slots = slots
         self.controlled_vehicles = []
-        for slot in slots:
+        for index, slot in enumerate(slots):
             lane, longitudinal = START_GRID[slot]
             vehicle = self.action_type.vehicle_class.make_on_lane(
-                self.road, ("a", "b", lane), longitudinal=longitudinal, speed=0.0
+                self.road, ("a", "b", lane), longitudinal=longitudinal, speed=START_SPEED
             )
+            vehicle.color = CAR_COLORS[index % len(CAR_COLORS)]
             self.controlled_vehicles.append(vehicle)
             self.road.vehicles.append(vehicle)
         self.retired = [False] * self.car_count
+        self.speed_caps = [None] * self.car_count
         # Distance along the track; starts at the grid position so the
         # order at the start matches the grid.
         self.progress = np.array([START_GRID[slot][1] for slot in slots], dtype=float)
@@ -138,6 +192,12 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
                 f"Expected actions with shape {self.action_space.shape}, got {actions.shape}"
             )
         cars = self.controlled_vehicles
+        actions = actions.copy()
+        for index, cap in enumerate(self.speed_caps):
+            if cap is not None:
+                # Ease off near the cap and brake above it.
+                limit = SPEED_CAP_GAIN * (cap - cars[index].speed)
+                actions[index, 0] = np.clip(min(actions[index, 0], limit), -1.0, 1.0)
         for index in range(1, self.car_count):
             if not self.retired[index]:
                 cars[index].act(self.action_type.get_action(actions[index]))
@@ -238,14 +298,22 @@ class OpponentDrivers(gym.Wrapper):
 
     Each reset, every opponent picks a model at random from opponent_pool,
     so the learner faces a mix of driving styles.
+
+    speed_cap_range: (low, high) m/s. Each reset, every opponent gets a top
+    speed drawn from this range, or no cap with probability uncapped_share.
+    Slower cars spread out the field so the learner has cars to pass.
+    None = opponents always drive at full speed.
     """
 
-    def __init__(self, env, opponent_pool, deterministic=True):
+    def __init__(self, env, opponent_pool, deterministic=True,
+                 speed_cap_range=None, uncapped_share=0.0):
         super().__init__(env)
         if not opponent_pool:
             raise ValueError("opponent_pool needs at least one model path")
         self.opponent_pool = [str(path) for path in opponent_pool]
         self.deterministic = deterministic
+        self.speed_cap_range = speed_cap_range
+        self.uncapped_share = uncapped_share
         self.car_count = env.unwrapped.car_count
         self.action_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32)
         self.limiters = [SteeringRateLimit(env) for _ in range(self.car_count)]
@@ -259,6 +327,8 @@ class OpponentDrivers(gym.Wrapper):
             path = self.opponent_pool[int(rng.integers(len(self.opponent_pool)))]
             self.driver_paths[index] = path
             self.drivers[index] = load_policy(path)
+            if self.speed_cap_range is not None and rng.random() >= self.uncapped_share:
+                self.env.unwrapped.speed_caps[index] = float(rng.uniform(*self.speed_cap_range))
         for limiter in self.limiters:
             limiter.previous_steering = 0.0
         return obs, info
@@ -279,7 +349,8 @@ class OpponentDrivers(gym.Wrapper):
 
 
 def make_race_env(opponent_pool, render_mode=None, observation=None,
-                  race_until="ego_out", random_grid=True, deterministic_opponents=True):
+                  race_until="ego_out", random_grid=True, deterministic_opponents=True,
+                  speed_cap_range=None, uncapped_share=0.0):
     """Single-car view of a race: car 0 is controlled, the rest by opponent_pool."""
     observation = observation or OBSERVATION
     base_env = RaceEnv(
@@ -289,5 +360,11 @@ def make_race_env(opponent_pool, render_mode=None, observation=None,
         random_grid=random_grid,
     )
     env = wrap_observation(base_env, observation)
-    env = OpponentDrivers(env, opponent_pool, deterministic=deterministic_opponents)
+    env = OpponentDrivers(
+        env,
+        opponent_pool,
+        deterministic=deterministic_opponents,
+        speed_cap_range=speed_cap_range,
+        uncapped_share=uncapped_share,
+    )
     return SteeringRateLimit(env)

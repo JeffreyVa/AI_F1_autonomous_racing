@@ -17,6 +17,10 @@ from race_env import CAR_COUNT, make_race_env
 
 RACE_SEEDS = range(2000, 2040)  # 40 races; the seed also picks the start slot
 EVALUATION_OPPONENTS = [MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_3011k.zip"]
+# Opponent top speeds (m/s), drawn per race from the seed, so every model
+# meets the same field. Keep in step with train_race.py.
+EVALUATION_SPEED_CAPS = (23.0, 27.0)
+EVALUATION_UNCAPPED_SHARE = 0.25
 RACE_MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_race"
 RACE_LOG_PATH = Path(__file__).resolve().parent / "results" / "race_log.csv"
 RACE_RESULT_FIELDS = [
@@ -42,7 +46,7 @@ class RaceResult:
     mean_speed: float
     km_per_race: float
     mean_position: float  # 1 = won; a car that retires is classified behind every car still racing
-    win_rate: float
+    win_rate: float  # first place and still racing at the end
     positions_gained: float  # start position - final position, per race
     overtakes_per_race: float
     overtaken_per_race: float
@@ -74,7 +78,11 @@ class RaceResult:
 
 def evaluate_race(model, opponents=None, seeds=RACE_SEEDS, deterministic=True):
     """Race `model` as car 0 once per seed and summarise how it did."""
-    env = make_race_env(opponents or EVALUATION_OPPONENTS)
+    env = make_race_env(
+        opponents or EVALUATION_OPPONENTS,
+        speed_cap_range=EVALUATION_SPEED_CAPS,
+        uncapped_share=EVALUATION_UNCAPPED_SHARE,
+    )
     crashes = off_roads = finishes = wins = 0
     speeds, distances, positions, gained, overtakes, overtaken = [], [], [], [], [], []
     try:
@@ -91,13 +99,15 @@ def evaluate_race(model, opponents=None, seeds=RACE_SEEDS, deterministic=True):
                 if terminated or truncated:
                     break
             race = info["race"]
+            finished = not race["retired"][0]
             if vehicle.crashed:
                 crashes += 1
-            elif race["retired"][0]:
+            elif not finished:
                 off_roads += 1
             else:
                 finishes += 1
-            wins += race["ego_position"] == 1
+            # A car that retires can't win, even if every other car retired first.
+            wins += finished and race["ego_position"] == 1
             distances.append(distance / 1000.0)
             positions.append(race["ego_position"])
             gained.append(race["start_position"] - race["ego_position"])

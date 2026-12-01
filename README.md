@@ -122,18 +122,24 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 |---|---|---|---|
 | `RACE_LANES`, `TRACK_LENGTH` | `race_env.py` | `3`, `100` | Race track. Same as single-car training, so solo models carry over. |
 | `RACE_DURATION` | `race_env.py` | `120` s | Race length (600 decisions, about 8 laps). |
-| `START_GRID` | `race_env.py` | 4 cars, staggered over 2 lanes | `(lane, position)` of each grid slot, pole first. |
+| `START_GRID` | `race_env.py` | 4 slots, 12 m apart, over 2 lanes | `(lane, position)` of each grid slot, pole first. With tighter spacing, the solo models swerve around the cars ahead and run off the track. |
+| `START_SPEED` | `race_env.py` | `0` | Speed at the start in m/s (0 = standing start). |
+| `SCREEN_SIZE` | `race_env.py` | `(1000, 620)` | Window size when watching; the whole track is zoomed to fit. |
 | `START_MODEL` | `train_race.py` | `..._best_3011k.zip` | Model the race model starts from on its first run. |
+| `OPPONENT_SPEED_CAPS`, `OPPONENT_UNCAPPED_SHARE` | `train_race.py` | `(23, 27)` m/s, `0.25` | Each opponent gets a random top speed from this range every race (or no cap 25% of the time). Identical cars at full speed just keep their gaps and never meet; slower cars give the learner someone to pass. |
 | `OPPONENT_POOL` | `train_race.py` | `["self", START_MODEL]` | Models that drive cars 2-4 in training; each car picks one at random every race. `"self"` is a copy of the learner from the start of the run (self-play). |
 | `CRASH_PENALTY`, `OFF_TRACK_PENALTY`, `GAMMA`, `FINETUNE_OVERRIDES`, `RUN_LABEL` | `train_race.py` | `10`, `10`, `0.99`, lr `1e-4`, `""` | Same meaning as in single-car training. |
 | `EVALUATION_OPPONENTS` | `race_evaluation.py` | `[..._best_3011k.zip]` | Fixed opponents for race evaluation, so results stay comparable between runs. |
-| `RACE_SEEDS` | `race_evaluation.py` | `range(2000, 2040)` | 40 races; the seed also picks the learner's starting slot. |
-| `CAR_MODELS` | `play_four_car_race.py` | race model + 3 × best solo | One model per car when watching a race. |
+| `EVALUATION_SPEED_CAPS`, `EVALUATION_UNCAPPED_SHARE` | `race_evaluation.py` | same as training | Opponent top speeds in evaluation, fixed per seed so every model meets the same field. |
+| `RACE_SEEDS` | `race_evaluation.py` | `range(2000, 2040)` | 40 races; the seed also picks the learner's starting slot and the opponents' speeds. |
+| `CARS` | `play_four_car_race.py` | see below | `(model, speed cap, grid slot)` for each car when watching. |
 
 ## Four-car race
 
 **How it works** (`race_env.py`)
 - Four cars start from a staggered grid at standstill.
+- When watching, the camera shows the whole track, and the cars are green, blue, orange and purple (car 1 to 4).
+- A car can be given a top speed (a speed cap). Faster cars then catch slower ones and have to pass them.
 - A car that crashes or leaves the track retires: it's removed and the race goes on.
 - Positions are by distance driven. Retired cars are classified behind every car still racing.
 - An overtake counts when the learner passes a car that is still racing. A car retiring in front doesn't count.
@@ -157,8 +163,16 @@ After each training run, both versions (with and without noise) are appended to 
 python race_evaluation.py --log models/<file>.zip
 ```
 
+**Watching** (`play_four_car_race.py`): `CARS` sets each car's model, speed cap and grid slot. By default:
+- green, the race model, starts last
+- blue, 3011k capped at 24 m/s, starts on pole
+- orange, the cautious 1505k, starts second
+- purple, the aggressive 3512k, starts third
+
+The faster cars have to get past the slow pole car. At the end, the script prints the finishing order with each car's distance and whether it crashed.
+
 **Risk-vs-reward experiments**
-- Put snapshots with different driving styles in `OPPONENT_POOL` or `CAR_MODELS`, e.g. the cautious `..._1505k.zip` and the aggressive `..._3512k_lr1e-4_pen10.zip`.
+- Put snapshots with different driving styles in `OPPONENT_POOL` or `CARS`, e.g. the cautious `..._1505k.zip` and the aggressive `..._3512k_lr1e-4_pen10.zip`.
 - Train or race against them, then compare position, wins and crash rate.
 
 ## Example experiment: compare observations

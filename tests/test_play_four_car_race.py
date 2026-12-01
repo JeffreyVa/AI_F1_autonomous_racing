@@ -6,6 +6,7 @@ from env_config import OBSERVATION
 from observations import wrap_observation
 from race_env import (
     CAR_COUNT,
+    START_GRID,
     OpponentDrivers,
     RaceEnv,
     StartLine,
@@ -41,7 +42,7 @@ class FourCarRaceTests(unittest.TestCase):
         self.assertEqual(
             [vehicle.lane.local_coordinates(vehicle.position)[0]
              for vehicle in self.base_env.controlled_vehicles],
-            [42.0, 36.0, 30.0, 24.0],
+            [slot[1] for slot in START_GRID],
         )
         self.assertEqual(self.base_env.race_info()["classification"], [0, 1, 2, 3])
 

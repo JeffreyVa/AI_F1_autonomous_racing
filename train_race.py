@@ -46,6 +46,13 @@ START_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_3011k.zip"
 OPPONENT_POOL = ["self", START_MODEL]
 SELF_OPPONENT_PATH = MODEL_DIR / f"{RACE_MODEL_PATH.name}_self_opponent.zip"
 
+# Opponent top speeds (m/s): each opponent gets a random cap from this range
+# every race, or none with probability OPPONENT_UNCAPPED_SHARE. Identical
+# cars at full speed never meet; slower ones give the learner cars to pass.
+# None = no caps.
+OPPONENT_SPEED_CAPS = (23.0, 27.0)
+OPPONENT_UNCAPPED_SHARE = 0.25
+
 FINETUNE_OVERRIDES = {
     "learning_rate": 1e-4,
     "n_steps": 256,
@@ -57,7 +64,11 @@ RUN_LABEL = ""  # added to snapshot names, as in train_agent_parallel.py
 
 def make_training_env(opponent_pool):
     return TrackReward(
-        make_race_env(opponent_pool),
+        make_race_env(
+            opponent_pool,
+            speed_cap_range=OPPONENT_SPEED_CAPS,
+            uncapped_share=OPPONENT_UNCAPPED_SHARE,
+        ),
         w1=PROGRESS_WEIGHT,
         w3=OFF_TRACK_PENALTY,
         collision_penalty=CRASH_PENALTY,
