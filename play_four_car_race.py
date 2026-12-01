@@ -6,21 +6,25 @@ from highway_env.vehicle.objects import Landmark
 from stable_baselines3 import PPO
 
 from collision_consistent_env import CollisionConsistentRacetrackEnvOval
-from combined_observation import RoadTrafficObservation
-from env_config import ENV_CONFIG, FINETUNED_MODEL_PATH, SteeringRateLimit
+from env_config import (
+    FINETUNED_MODEL_PATH,
+    OBSERVATION,
+    SteeringRateLimit,
+    build_env_config,
+)
+from observations import wrap_observation
 
 
 CAR_COUNT = 4
 TRACK_LENGTH = 150
 START_LINE_LONGITUDINAL = 55.0
 START_GRID = ((0, 42.0), (1, 36.0), (0, 30.0), (1, 24.0))
-RACE_CONFIG = {
-    **ENV_CONFIG,
-    "controlled_vehicles": CAR_COUNT,
-    "other_vehicles": 0,
-    "no_lanes": 2,
-    "length": TRACK_LENGTH,
-}
+RACE_CONFIG = build_env_config(
+    controlled_vehicles=CAR_COUNT,
+    other_vehicles=0,
+    no_lanes=2,
+    length=TRACK_LENGTH,
+)
 
 
 class StartLine(Landmark):
@@ -107,7 +111,7 @@ def main():
         config=deepcopy(RACE_CONFIG),
         render_mode="human",
     )
-    env = RoadTrafficObservation(base_env)
+    env = wrap_observation(base_env, OBSERVATION)
     steering_limiters = [SteeringRateLimit(env) for _ in range(CAR_COUNT)]
 
     try:

@@ -1,3 +1,4 @@
+import os
 from copy import deepcopy
 from pathlib import Path
 
@@ -5,7 +6,7 @@ import gymnasium as gym
 import highway_env
 import numpy as np
 
-from combined_observation import RoadTrafficObservation
+from observations import base_observation_config, wrap_observation
 from collision_consistent_env import CollisionConsistentRacetrackEnvOval
 
 
@@ -15,6 +16,11 @@ if ENV_ID not in gym.registry:
         id=ENV_ID,
         entry_point=CollisionConsistentRacetrackEnvOval,
     )
+# ---- Experiment switches -------------------------------------------------
+# Which policy observation to use: "rays" or "relative" (see observations/).
+# Can be overridden per run:  F1_OBSERVATION=relative python train_agent_parallel.py
+OBSERVATION = os.environ.get("F1_OBSERVATION", "rays")
+
 ENV_CONFIG = {
     "action": {
         "type": "ContinuousAction",
@@ -22,11 +28,24 @@ ENV_CONFIG = {
         "lateral": True,
         "dynamical": True,
     },
-    "other_vehicles": 3,
+    "other_vehicles": 3,  # IDM traffic cars in single-agent training
 }
+
 MODEL_DIR = Path(__file__).resolve().parent / "models"
-MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_8"
-FINETUNED_MODEL_PATH = MODEL_DIR / "ppo_f1_agent_road_traffic_8"
+# One model per observation, so switching never overwrites the other.
+# (Models up to ppo_f1_agent_road_traffic_9 use the old observation and
+# cannot be loaded with either.)
+MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}"
+FINETUNED_MODEL_PATH = MODEL_PATH
+
+
+def build_env_config(observation=None, **overrides):
+    """ENV_CONFIG plus the highway-env observation the chosen mode needs."""
+    config = deepcopy(ENV_CONFIG)
+    # Full dict required: highway-env merges config shallowly.
+    config["observation"] = base_observation_config(observation or OBSERVATION)
+    config.update(overrides)
+    return config
 
 
 class SteeringRateLimit(gym.ActionWrapper):
@@ -51,15 +70,16 @@ class SteeringRateLimit(gym.ActionWrapper):
         return limited_action
 
 
-def make_env(render_mode=None):
+def make_env(render_mode=None, observation=None):
+    observation = observation or OBSERVATION
     env_kwargs = {}
     if render_mode is not None:
         env_kwargs["render_mode"] = render_mode
 
     env = gym.make(
         ENV_ID,
-        config=deepcopy(ENV_CONFIG),
+        config=build_env_config(observation),
         **env_kwargs,
     )
-    env = RoadTrafficObservation(env)
+    env = wrap_observation(env, observation)
     return SteeringRateLimit(env)

@@ -8,6 +8,9 @@ from highway_env.road.lane import StraightLane
 from highway_env.road.road import RoadNetwork
 from highway_env.utils import are_polygons_intersecting
 
+import numpy as np
+
+from observations.relative import X_RANGE
 from collision_consistent_env import (
     CollisionConsistentRacetrackEnvOval,
     ContactOnlyRoad,
@@ -46,7 +49,7 @@ class CollisionConsistentEnvTests(unittest.TestCase):
         self.assertTrue(second.crashed)
 
     def test_custom_env_keeps_dynamic_ego_and_default_idm_opponent(self):
-        env = make_env()
+        env = make_env(observation="relative")
         try:
             obs, _ = env.reset(seed=0)
             base_env = env.unwrapped
@@ -60,7 +63,36 @@ class CollisionConsistentEnvTests(unittest.TestCase):
             self.assertEqual(len(base_env.road.vehicles), 4)
             self.assertEqual(len(opponents), 3)
             self.assertTrue(all(isinstance(vehicle, IDMVehicle) for vehicle in opponents))
-            self.assertEqual(int(obs["traffic"][:, 0].sum()), 4)
+            # Ego row plus every opponent within the traffic observation range.
+            in_range = sum(
+                np.linalg.norm(vehicle.position - base_env.vehicle.position)
+                <= X_RANGE
+                for vehicle in opponents
+            )
+            self.assertEqual(int(obs["traffic"][:, 0].sum()), 1 + in_range)
+        finally:
+            env.close()
+
+    def test_traffic_observation_is_in_ego_frame(self):
+        env = make_env(observation="relative")
+        try:
+            env.reset(seed=0)
+            base_env = env.unwrapped
+            ego = base_env.vehicle
+            opponents = [v for v in base_env.road.vehicles if v is not ego]
+            for heading in (0.0, pi / 2, pi):
+                ego.heading = heading
+                forward = np.array([np.cos(heading), np.sin(heading)])
+                opponents[0].position = ego.position + 10.0 * forward
+                for index, vehicle in enumerate(opponents[1:]):
+                    vehicle.position = ego.position + [500.0 + 50 * index, 500.0]
+
+                traffic = env.get_wrapper_attr("traffic_observation").observe()
+
+                np.testing.assert_allclose(
+                    traffic[1, :3], [1.0, 10.0 / X_RANGE, 0.0], atol=1e-6
+                )
+                self.assertEqual(int(traffic[:, 0].sum()), 2)
         finally:
             env.close()
 

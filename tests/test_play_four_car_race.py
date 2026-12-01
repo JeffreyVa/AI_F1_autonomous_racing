@@ -3,7 +3,8 @@ import unittest
 
 import numpy as np
 
-from combined_observation import RoadTrafficObservation
+from env_config import OBSERVATION
+from observations import wrap_observation
 from play_four_car_race import (
     CAR_COUNT,
     RACE_CONFIG,
@@ -16,7 +17,7 @@ from play_four_car_race import (
 class FourCarRaceTests(unittest.TestCase):
     def setUp(self):
         self.base_env = FourCarRaceEnv(config=deepcopy(RACE_CONFIG))
-        self.env = RoadTrafficObservation(self.base_env)
+        self.env = wrap_observation(self.base_env, OBSERVATION)
 
     def tearDown(self):
         self.env.close()
@@ -49,10 +50,8 @@ class FourCarRaceTests(unittest.TestCase):
 
         observations = [observe_for_car(self.env, index) for index in range(CAR_COUNT)]
 
-        self.assertEqual(
-            [observation["traffic"].shape for observation in observations],
-            [(5, 5)] * CAR_COUNT,
-        )
+        for observation in observations:
+            self.assertTrue(self.env.observation_space.contains(observation))
         self.assertEqual(len(self.base_env.controlled_vehicles), CAR_COUNT)
 
     def test_step_applies_actions_to_all_four_cars(self):

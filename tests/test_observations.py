@@ -1,0 +1,132 @@
+import unittest
+
+import numpy as np
+
+from env_config import make_env
+from observations import OBSERVATIONS
+from observations.rays import (
+    CLOSING_SPEED_RANGE,
+    MAX_RANGE,
+    RayObservation,
+    ray_segment_distances,
+)
+
+
+def park_far_away(vehicles):
+    for index, vehicle in enumerate(vehicles):
+        vehicle.position = np.array([1000.0 + 50 * index, 1000.0])
+
+
+def point_on_road(network, point):
+    return any(
+        lane.on_lane(point)
+        for to_nodes in network.graph.values()
+        for lanes in to_nodes.values()
+        for lane in lanes
+    )
+
+
+class ObservationRegistryTests(unittest.TestCase):
+    def test_every_mode_builds_an_env_matching_its_space(self):
+        for name in OBSERVATIONS:
+            with self.subTest(observation=name):
+                env = make_env(observation=name)
+                try:
+                    obs, _ = env.reset(seed=0)
+                    self.assertTrue(env.observation_space.contains(obs))
+                    obs, *_ = env.step(env.action_space.sample())
+                    self.assertTrue(env.observation_space.contains(obs))
+                finally:
+                    env.close()
+
+    def test_unknown_mode_is_rejected(self):
+        with self.assertRaises(ValueError):
+            make_env(observation="sonar")
+
+
+class RaySegmentTests(unittest.TestCase):
+    def test_hits_nearest_segment_and_misses_parallel_ones(self):
+        origin = np.zeros(2)
+        directions = np.array([[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]])
+        starts = np.array([[5.0, -1.0], [8.0, -1.0], [0.0, 3.0]])
+        ends = np.array([[5.0, 1.0], [8.0, 1.0], [10.0, 3.0]])
+
+        distances = ray_segment_distances(origin, directions, starts, ends)
+
+        np.testing.assert_allclose(distances, [5.0, 3.0, np.inf])
+
+
+class RayObservationTests(unittest.TestCase):
+    def setUp(self):
+        self.env = make_env(observation="rays")
+        self.env.reset(seed=0)
+        self.ray_env = self.env.get_wrapper_attr("cast").__self__
+        self.assertIsInstance(self.ray_env, RayObservation)
+        self.base = self.env.unwrapped
+        self.ego = self.base.vehicle
+        self.others = [v for v in self.base.road.vehicles if v is not self.ego]
+        # Middle lane of the bottom straight, facing along the track.
+        lane = self.base.road.network.get_lane(("a", "b", 1))
+        self.ego.position = lane.position(40.0, 0.0)
+        self.ego.heading = lane.heading_at(40.0)
+        self.forward_ray = int(np.argmin(np.abs(self.ray_env.ray_angles)))
+
+    def tearDown(self):
+        self.env.close()
+
+    def test_rays_stop_at_track_edges(self):
+        park_far_away(self.others)
+        wall, car, _ = self.ray_env.cast()
+        directions = self.ray_env.ray_directions(self.ego.heading)
+        network = self.base.road.network
+
+        self.assertTrue(np.all(car == MAX_RANGE))
+        # Straight left/right of the middle lane: 7.5 m to each edge.
+        left = int(np.argmin(np.abs(self.ray_env.ray_angles - np.pi / 2)))
+        self.assertAlmostEqual(wall[left], 7.5, delta=0.6)
+        for distance, direction in zip(wall, directions):
+            if distance >= MAX_RANGE:
+                continue
+            inside = self.ego.position + direction * (distance - 0.3)
+            outside = self.ego.position + direction * (distance + 0.3)
+            self.assertTrue(point_on_road(network, inside))
+            self.assertFalse(point_on_road(network, outside))
+
+    def test_car_ahead_is_seen_with_closing_speed(self):
+        park_far_away(self.others[1:])
+        forward = np.array([np.cos(self.ego.heading), np.sin(self.ego.heading)])
+        target = self.others[0]
+        target.position = self.ego.position + 15.0 * forward
+        target.heading = self.ego.heading
+        target.speed = 5.0
+        self.ego.speed = 15.0
+
+        obs = self.ray_env.observation(None)
+
+        rays = obs["rays"]
+        expected_distance = (15.0 - target.LENGTH / 2) / MAX_RANGE
+        self.assertAlmostEqual(rays[self.forward_ray, 1], expected_distance, places=3)
+        self.assertAlmostEqual(
+            rays[self.forward_ray, 2], 10.0 / CLOSING_SPEED_RANGE, places=3
+        )
+        self.assertAlmostEqual(obs["ego"][0], 15.0 / 40.0, places=3)
+
+    def test_car_behind_a_wall_is_hidden(self):
+        park_far_away(self.others[1:])
+        # Same x, on the far straight across the infield (y ~ -70).
+        far_lane = self.base.road.network.get_lane(("e", "f", 1))
+        _, ego_lateral = far_lane.local_coordinates(self.ego.position)
+        longitudinal, _ = far_lane.local_coordinates(self.ego.position)
+        self.others[0].position = far_lane.position(longitudinal, 0.0)
+        self.ego.heading += np.pi / 2  # face the infield
+        self.assertLess(
+            np.linalg.norm(self.others[0].position - self.ego.position), MAX_RANGE + 20
+        )
+
+        _, car, _ = self.ray_env.cast()
+
+        self.assertTrue(np.all(car == MAX_RANGE))
+
+
+if __name__ == "__main__":
+    unittest.main()
