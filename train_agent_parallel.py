@@ -4,7 +4,7 @@ import shutil
 from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv
-from env_config import FINETUNED_MODEL_PATH, MODEL_DIR, MODEL_PATH, make_env
+from env_config import BEST_OVAL_MODEL, FINETUNED_MODEL_PATH, MODEL_DIR, MODEL_PATH, TRACK, make_env
 from evaluation import LOG_PATH, append_to_log, evaluate_both, evaluate_model
 from train_agent import TrackReward
 
@@ -73,6 +73,16 @@ def load_or_create_model(env):
         print(f"Fine-tuning existing model {MODEL_PATH.name}")
         return PPO.load(
             str(MODEL_PATH),
+            env=env,
+            custom_objects=FINETUNE_OVERRIDES,
+            device="cpu",
+        )
+
+    if TRACK != "oval" and BEST_OVAL_MODEL.exists():
+        # New track: start from the best oval driver instead of from scratch.
+        print(f"No model at {MODEL_PATH.name}; starting from {BEST_OVAL_MODEL.name}")
+        return PPO.load(
+            str(BEST_OVAL_MODEL),
             env=env,
             custom_objects=FINETUNE_OVERRIDES,
             device="cpu",

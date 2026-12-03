@@ -12,7 +12,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv
 
-from env_config import MODEL_DIR, OBSERVATION
+from env_config import BEST_OVAL_MODEL, MODEL_DIR, MODEL_PATH, TRACK
 from race_env import make_race_env
 from race_evaluation import (
     EVALUATION_OPPONENTS,
@@ -36,8 +36,13 @@ OFF_TRACK_PENALTY = 10.0
 CRASH_PENALTY = 10.0
 GAMMA = 0.99
 
-# Model the race model starts from on its very first run.
-START_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_3011k.zip"
+# Model the race model starts from on its very first run: the best oval
+# model, or on another track that track's solo model if one has been trained.
+START_MODEL = (
+    MODEL_PATH.with_suffix(".zip")
+    if TRACK != "oval" and MODEL_PATH.with_suffix(".zip").exists()
+    else BEST_OVAL_MODEL
+)
 
 # Opponents for training; each opponent car picks one at random every race.
 # "self" = a copy of the learning model as it was at the start of this run,

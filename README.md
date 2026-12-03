@@ -19,11 +19,13 @@ All commands below assume the virtual environment is active (or prefix them with
 | Train (8 parallel envs; creates the model if missing, otherwise continues it) | `python train_agent_parallel.py` |
 | Evaluate the current model (crash / off-road / finished rate, avg speed, km per crash / off-road) | `python evaluation.py` |
 | Evaluate snapshots with and without noise and add them to the log | `python evaluation.py --log models/ppo_f1_agent_rays_1505k.zip models/...` |
-| Watch one car race against traffic | `python play_agent.py` |
+| Watch one car race against traffic (camera follows the car) | `python play_agent.py` |
+| Watch any saved model, whole track in view | `python play_agent.py models/ppo_f1_agent_road_traffic_8.zip --camera track --seed 8` |
 | Train the race model (car 1 learns, cars 2-4 driven by saved models) | `python train_race.py` |
 | Race a model against fixed opponents (position, wins, overtakes) | `python race_evaluation.py` |
 | Watch a four-car race (each car can use a different model) | `python play_four_car_race.py` |
 | Look at the raw highway-env racetrack | `python explore_env.py` |
+| Do any of the above on Monza instead of the oval | put `F1_TRACK=monza` in front, e.g. `F1_TRACK=monza python train_agent_parallel.py` |
 
 Each training run does `TOTAL_TIMESTEPS` steps, then saves the model and prints evaluation stats before and after. Run it repeatedly to keep training the same model.
 
@@ -74,11 +76,33 @@ F1_OBSERVATION=relative python evaluation.py
 | Name | File | What the car sees |
 |---|---|---|
 | `rays` (default) | `observations/rays.py` | 32 vision rays fixed to the car. Each ray stops at the track edge and reports distance to the wall, distance to a car, and that car's closing speed. Plus the car's own speed. It can see down the track but not across the infield. |
+| `grid` | `observations/grid.py` | The original observation, kept so the old `ppo_f1_agent_road_traffic_*` models still load: a 12×12 occupancy grid (18 m around the car) plus highway-env's list of the 5 nearest cars in world axes. |
 | `relative` | `observations/relative.py` | Occupancy grid around the car (12 m behind to 36 m ahead) plus a list of the 4 nearest cars, with positions and velocities rotated into the car's frame (x = ahead, y = sideways). |
 
-A model only works with the observation it was trained on, so each one gets its own model file. Old models (`ppo_f1_agent_road_traffic_*`) were trained on an earlier observation and can't be loaded with either.
+A model only works with the observation it was trained on, so each one gets its own model file. The old `ppo_f1_agent_road_traffic_*` models use `grid`. `play_agent.py` works out a model's observation from the file, so you can watch any model without changing `OBSERVATION`.
 
 To add another observation: write a module in `observations/` with a `BASE_OBSERVATION_CONFIG` and a `gym.ObservationWrapper`, then register it in `OBSERVATIONS` in `observations/__init__.py`.
+
+## Tracks
+
+Two tracks are available (`tracks.py`). Pick one in `env_config.py` (`TRACK`) or per run:
+
+```bash
+F1_TRACK=monza python play_four_car_race.py
+```
+
+| Track | Lap | Shape |
+|---|---|---|
+| `oval` (default) | ~330 m | highway-env's `racetrack-oval`: two 100 m straights joined by 20 m-radius turns. Everything can be taken flat out. |
+| `monza` | 1.41 km | Monza at about 1:4 scale: the long main straight, the Rettifilo chicane, the Curva Grande, the Roggia chicane, both Lesmos, the Serraglio straight, the Ascari kink and the Parabolica. The chicanes (16 m radius, 11 m on the inside lane) need braking; the rest is flat out. |
+
+All tracks have 3 lanes, 5 m wide, so models carry over between them.
+
+Every script works on either track. Models trained on Monza get `_monza` in their name (`ppo_f1_agent_rays_monza.zip`, `ppo_f1_agent_rays_monza_race.zip`), so oval models are never overwritten. The first Monza training run starts from the best oval model (`..._best_3011k.zip`) instead of from scratch.
+
+**Starting point on Monza:** the best oval model has never had to brake. It reaches about 32 m/s on the main straight and runs off at the Rettifilo every time. Held to 12 m/s it laps cleanly, so the track is drivable; braking for the chicanes is the new skill it has to learn.
+
+**Changing the layout:** `MONZA_LAYOUT` is a list of straights `(length)` and arcs `(radius, degrees)`, with positive degrees for a right turn. The two pieces in `CLOSING_STRAIGHTS` have their lengths solved so the lap closes, so any other piece can be changed freely, as long as the turns add up to 360°. A new track is a new layout added to `LAYOUTS` and `TRACKS`. It must start with a straight at least ~70 m long, which holds the grid.
 
 ## Key values to change when testing
 
@@ -86,8 +110,9 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 | Value | Default | Meaning |
 |---|---|---|
 | `OBSERVATION` | `"rays"` | Which observation to use (see above). |
+| `TRACK` | `"oval"` | Which track (see Tracks). Override with `F1_TRACK=monza`. |
 | `ENV_CONFIG["other_vehicles"]` | `3` | Number of traffic cars in single-agent training. |
-| `MODEL_PATH` | `models/ppo_f1_agent_<observation>` | Model to load or create, and where it's saved. Change the name to start a separate experiment without overwriting. |
+| `MODEL_PATH` | `models/ppo_f1_agent_<observation>[_<track>]` | Model to load or create, and where it's saved. Change the name to start a separate experiment without overwriting. |
 | `SteeringRateLimit(max_change_per_step)` | `0.6` | How fast steering can change per decision. |
 
 ### Training (`train_agent_parallel.py`, top of file)
@@ -120,12 +145,14 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 ### Four-car race
 | Value | File | Default | Meaning |
 |---|---|---|---|
-| `RACE_LANES`, `TRACK_LENGTH` | `race_env.py` | `3`, `100` | Race track. Same as single-car training, so solo models carry over. |
-| `RACE_DURATION` | `race_env.py` | `120` s | Race length (600 decisions, about 8 laps). |
+| `RACE_LANES`, `TRACK_LENGTH` | `race_env.py` | `3`, `100` | Lanes, and the oval's straight length. Same as single-car training, so solo models carry over. |
+| `RACE_DURATIONS` | `tracks.py` | oval `120` s, Monza `200` s | Race length per track (5 decisions a second): about 8 oval laps or 3.5 Monza laps. |
 | `START_GRID` | `race_env.py` | 4 slots, 12 m apart, over 2 lanes | `(lane, position)` of each grid slot, pole first. With tighter spacing, the solo models swerve around the cars ahead and run off the track. |
 | `START_SPEED` | `race_env.py` | `0` | Speed at the start in m/s (0 = standing start). |
-| `SCREEN_SIZE` | `race_env.py` | `(1000, 620)` | Window size when watching; the whole track is zoomed to fit. |
-| `START_MODEL` | `train_race.py` | `..._best_3011k.zip` | Model the race model starts from on its first run. |
+| `SCREEN_SIZE` | `race_env.py` | `(1000, 620)` | Window size when watching. |
+| `CAMERAS` | `race_env.py` | oval `"track"`, Monza `"leader"` | Camera per track when watching: `"track"` shows the whole track, `"leader"` follows the car in the lead, a number follows that car (0 = green). `CAMERA` in `play_four_car_race.py` overrides it for one race. |
+| `FOLLOW_VIEW_WIDTH` | `race_env.py` | `200` m | How much track fits across the window when following a car. Smaller zooms in. |
+| `START_MODEL` | `train_race.py` | `..._best_3011k.zip` | Model the race model starts from on its first run. On Monza, the Monza solo model if one has been trained. |
 | `OPPONENT_SPEED_CAPS`, `OPPONENT_UNCAPPED_SHARE` | `train_race.py` | `(23, 27)` m/s, `0.25` | Each opponent gets a random top speed from this range every race (or no cap 25% of the time). Identical cars at full speed just keep their gaps and never meet; slower cars give the learner someone to pass. |
 | `OPPONENT_POOL` | `train_race.py` | `["self", START_MODEL]` | Models that drive cars 2-4 in training; each car picks one at random every race. `"self"` is a copy of the learner from the start of the run (self-play). |
 | `CRASH_PENALTY`, `OFF_TRACK_PENALTY`, `GAMMA`, `FINETUNE_OVERRIDES`, `RUN_LABEL` | `train_race.py` | `10`, `10`, `0.99`, lr `1e-4`, `""` | Same meaning as in single-car training. |
@@ -138,7 +165,7 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 
 **How it works** (`race_env.py`)
 - Four cars start from a staggered grid at standstill.
-- When watching, the camera shows the whole track, and the cars are green, blue, orange and purple (car 1 to 4).
+- When watching, the cars are green, blue, orange and purple (car 1 to 4). On the oval the camera shows the whole track; on Monza, where whole-track cars would be specks, it follows the race leader.
 - A car can be given a top speed (a speed cap). Faster cars then catch slower ones and have to pass them.
 - A car that crashes or leaves the track retires: it's removed and the race goes on.
 - Positions are by distance driven. Retired cars are classified behind every car still racing.
@@ -148,7 +175,7 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 - Car 1 is the learner, trained with PPO exactly as in single-car training (same reward: progress, minus crash and off-track penalties).
 - Cars 2-4 are driven by models from `OPPONENT_POOL`.
 - The learner starts from a random grid slot each race, so it has to work its way through traffic.
-- The first run starts from `START_MODEL`. Later runs continue `models/ppo_f1_agent_rays_race.zip`, saving snapshots as `ppo_f1_agent_rays_race_<steps>k.zip`.
+- The first run starts from `START_MODEL`. Later runs continue `models/ppo_f1_agent_rays_race.zip` (`..._rays_monza_race.zip` on Monza), saving snapshots as `ppo_f1_agent_rays_race_<steps>k.zip`.
 
 **Evaluation** (`race_evaluation.py`): races the model 40 times against `EVALUATION_OPPONENTS`. It reports:
 - crash, off-road and finish rate

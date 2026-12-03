@@ -1,11 +1,13 @@
 """Watch a four-car race on the whole track. Each car has its own driver.
 
+Runs on the oval, or on Monza with:  F1_TRACK=monza python play_four_car_race.py
+
 Cars that crash or leave the track retire and the race continues until the
 time limit (or every car is out). Prints the final classification.
 """
 import numpy as np
 
-from env_config import MODEL_DIR, OBSERVATION, SteeringRateLimit
+from env_config import MODEL_DIR, OBSERVATION, TRACK, SteeringRateLimit
 from observations import wrap_observation
 from race_env import (
     CAR_COLOR_NAMES,
@@ -32,6 +34,9 @@ CARS = [
     (AGGRESSIVE_MODEL, None, 2),
 ]
 RACE_SEED = 3
+# "track" (whole track), "leader" (follow the car in front) or a car index
+# (0 = green); None uses the track's default (race_env.CAMERAS).
+CAMERA = None
 
 
 def main():
@@ -49,6 +54,7 @@ def main():
         render_mode="human",
         race_until="all_out",
         start_slots=[slot for _, _, slot in CARS],
+        camera=CAMERA,
     )
     env = wrap_observation(base_env, OBSERVATION)
     steering_limiters = [SteeringRateLimit(env) for _ in range(CAR_COUNT)]
@@ -56,6 +62,7 @@ def main():
     try:
         env.reset(seed=RACE_SEED)
         base_env.speed_caps = [cap for _, cap, _ in CARS]
+        print(f"Track: {TRACK}, {base_env.config['duration']} s race, camera: {base_env.camera_mode}")
         for index, (name, _) in enumerate(drivers):
             cap = base_env.speed_caps[index]
             print(

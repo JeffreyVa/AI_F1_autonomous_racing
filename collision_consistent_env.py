@@ -5,6 +5,8 @@ from highway_env.road.road import Road
 from highway_env.utils import are_polygons_intersecting
 from highway_env.vehicle.behavior import IDMVehicle
 
+from tracks import TRACKS, build_road_network, track_bounds
+
 
 class ContactOnlyRoad(Road):
     def step(self, dt: float) -> None:
@@ -43,8 +45,67 @@ class ContactOnlyRoad(Road):
 
 
 class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
+    """Racetrack where only touching counts as a crash.
+
+    config["track"] picks the layout: "oval" (highway-env's own) or any
+    other name in tracks.TRACKS. Despite the class name, every track works.
+    config["camera"] when watching: "follow" (highway-env's camera that
+    follows the car) or "track" (fixed, zoomed out to show the whole track).
+    """
+
+    TRACK_VIEW_MARGIN = 0.92  # share of the window the whole track fills
+
+    @classmethod
+    def default_config(cls) -> dict:
+        config = super().default_config()
+        config["track"] = "oval"
+        config["camera"] = "follow"
+        return config
+
+    @property
+    def camera_mode(self):
+        return self.config["camera"]
+
+    def camera_target(self):
+        """World position a non-"follow" camera is centred on."""
+        return self.track_centre
+
+    def camera_scaling(self):
+        """Pixels per metre for a non-"follow" camera: fit the whole track."""
+        return self.TRACK_VIEW_MARGIN * min(
+            self.config["screen_width"] / self.track_size[0],
+            self.config["screen_height"] / self.track_size[1],
+        )
+
+    def render(self):
+        if (
+            self.viewer is None
+            and self.render_mode is not None
+            and self.camera_mode != "follow"
+        ):
+            from highway_env.envs.common.graphics import EnvViewer
+
+            self.config["scaling"] = self.camera_scaling()
+            self.config["centering_position"] = [0.5, 0.5]
+            self.viewer = EnvViewer(self)
+            self.viewer.window_position = self.camera_target
+        return super().render()
+
     def _make_road(self) -> None:
-        super()._make_road()
+        track = self.config["track"]
+        if track not in TRACKS:
+            raise ValueError(f"Unknown track {track!r}; choose one of {TRACKS}")
+        if track == "oval":
+            super()._make_road()
+        else:
+            self.road = Road(
+                network=build_road_network(track, self.config["no_lanes"]),
+                np_random=self.np_random,
+                record_history=self.config["show_trajectories"],
+                neighbour_vehicles_connected_lanes=self.config[
+                    "neighbour_vehicles_connected_lanes"
+                ],
+            )
         source_road = self.road
         self.road = ContactOnlyRoad(
             network=source_road.network,
@@ -58,6 +119,7 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
         )
         for road_entity in self.road.vehicles + self.road.objects:
             road_entity.road = self.road
+        self.track_centre, self.track_size = track_bounds(self.road.network)
 
     def _make_vehicles(self) -> None:
         rng = self.np_random

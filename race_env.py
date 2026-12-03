@@ -1,4 +1,4 @@
-"""Four-car race on the training oval.
+"""Four-car race on the training track (the oval, or Monza with F1_TRACK=monza).
 
 RaceEnv runs the race itself: every car gets its own action each step, a
 car that crashes or leaves the track retires (it's removed from the road
@@ -15,17 +15,20 @@ import numpy as np
 from highway_env.vehicle.objects import Landmark
 
 from collision_consistent_env import CollisionConsistentRacetrackEnvOval
-from env_config import OBSERVATION, SteeringRateLimit, build_env_config
+from env_config import OBSERVATION, TRACK, SteeringRateLimit, build_env_config
 from observations import wrap_observation
+from tracks import RACE_DURATIONS
 
 
 # ---- Race settings ---------------------------------------------------------
 CAR_COUNT = 4
 RACE_LANES = 3  # same track as single-car training, so solo models transfer
-TRACK_LENGTH = 100  # length of the straights (highway-env default, as in training)
-RACE_DURATION = 120  # seconds (600 decisions); ~8 laps at 27 m/s
+TRACK_LENGTH = 100  # oval only: length of the straights (highway-env default, as in training)
+# Race length in seconds per track (tracks.RACE_DURATIONS); 5 decisions a second.
+RACE_DURATION = RACE_DURATIONS[TRACK]
 START_LINE_LONGITUDINAL = 66.0
-# (lane, metres along the start straight), pole position first. 12 m between
+# (lane, metres along the start straight), pole position first. Every track
+# starts on a straight from node "a" to "b" at least ~70 m long. 12 m between
 # slots: with 6 m, the solo models swerve around the cars ahead and run off.
 START_GRID = ((0, 60.0), (1, 48.0), (0, 36.0), (1, 24.0))
 START_SPEED = 0.0  # m/s; 0 = standing start
@@ -34,8 +37,15 @@ CAR_COLORS = ((50, 200, 0), (30, 120, 255), (255, 150, 0), (180, 60, 220))
 CAR_COLOR_NAMES = ("green", "blue", "orange", "purple")
 # How hard a speed-capped car brakes per m/s over its cap (1.0 = full brake).
 SPEED_CAP_GAIN = 0.5
-# Fixed camera: window size in pixels; the zoom is chosen to fit the track.
+# Window size in pixels when watching.
 SCREEN_SIZE = (1000, 620)
+# Camera when watching, per track:
+#   "track"  = fixed, zoomed out to show the whole track
+#   "leader" = follows the car in the lead (switches when it changes)
+#   a car index (0-3) = follows that car
+# The oval fits on screen; Monza zoomed out makes the cars ~8 px long.
+CAMERAS = {"oval": "track", "monza": "leader"}
+FOLLOW_VIEW_WIDTH = 200.0  # metres of track across the window when following a car
 
 
 def race_config(observation=None, **overrides):
@@ -44,7 +54,7 @@ def race_config(observation=None, **overrides):
         "other_vehicles": 0,
         "no_lanes": RACE_LANES,
         "length": TRACK_LENGTH,
-        "duration": RACE_DURATION,
+        "duration": RACE_DURATIONS[overrides.get("track", TRACK)],
         "screen_width": SCREEN_SIZE[0],
         "screen_height": SCREEN_SIZE[1],
     }
@@ -82,14 +92,16 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
                  car 0 last (ignored when random_grid is set).
     speed_caps:  per-car top speed in m/s (None = no cap); reset to no caps
                  on every reset, so set it after reset().
-    The camera shows the whole track instead of following car 0.
+    camera:      "track", "leader" or a car index (see CAMERAS); None = the
+                 track's default.
     """
 
     def __init__(self, config=None, render_mode=None, race_until="ego_out",
-                 random_grid=False, start_slots=None):
+                 random_grid=False, start_slots=None, camera=None):
         if race_until not in ("ego_out", "all_out"):
             raise ValueError(f"race_until must be 'ego_out' or 'all_out', got {race_until!r}")
         self.race_until = race_until
+        self.camera = camera
         self.random_grid = random_grid
         self.start_slots = list(start_slots) if start_slots is not None else None
         self.speed_caps = []
@@ -124,33 +136,24 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
         width = first.width_at(START_LINE_LONGITUDINAL) * self.config["no_lanes"]
         self.road.objects.append(StartLine(self.road, centre, width))
 
-        edges = np.array(
-            [
-                lane.position(s, side * lane.width_at(s) / 2)
-                for to_nodes in network.graph.values()
-                for lanes in to_nodes.values()
-                for lane in lanes
-                for s in np.linspace(0.0, lane.length, 10)
-                for side in (-1.0, 1.0)
-            ]
-        )
-        self.track_centre = (edges.min(axis=0) + edges.max(axis=0)) / 2
-        self.track_size = edges.max(axis=0) - edges.min(axis=0)
+    @property
+    def camera_mode(self):
+        if self.camera is not None:
+            return self.camera
+        return CAMERAS.get(self.config.get("track", "oval"), "track")
 
-    def render(self):
-        """Draw the whole track from a fixed camera instead of following car 0."""
-        if self.viewer is None and self.render_mode is not None:
-            from highway_env.envs.common.graphics import EnvViewer
+    def camera_target(self):
+        """World position the camera is centred on."""
+        mode = self.camera_mode
+        if mode == "track":
+            return self.track_centre
+        index = self.classification()[0] if mode == "leader" else int(mode)
+        return self.controlled_vehicles[index].position
 
-            margin = 0.92
-            self.config["scaling"] = margin * min(
-                self.config["screen_width"] / self.track_size[0],
-                self.config["screen_height"] / self.track_size[1],
-            )
-            self.config["centering_position"] = [0.5, 0.5]
-            self.viewer = EnvViewer(self)
-            self.viewer.window_position = lambda: self.track_centre
-        return super().render()
+    def camera_scaling(self):
+        if self.camera_mode == "track":
+            return super().camera_scaling()
+        return self.config["screen_width"] / FOLLOW_VIEW_WIDTH
 
     def _make_vehicles(self):
         if self.car_count > len(START_GRID):
