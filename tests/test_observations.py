@@ -128,5 +128,17 @@ class RayObservationTests(unittest.TestCase):
         self.assertTrue(np.all(car == MAX_RANGE))
 
 
+class GridObservationTests(unittest.TestCase):
+    def test_grid_matches_the_road_traffic_models_input(self):
+        env = make_env(observation="grid")
+        try:
+            obs, _ = env.reset(seed=0)
+            self.assertEqual(env.observation_space["road"].shape, (2, 12, 12))
+            self.assertEqual(env.observation_space["traffic"].shape, (5, 5))
+            self.assertTrue(env.observation_space.contains(obs))
+        finally:
+            env.close()
+
+
 if __name__ == "__main__":
     unittest.main()

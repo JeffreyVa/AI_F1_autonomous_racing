@@ -17,6 +17,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 from highway_env import utils
+from highway_env.road.lane import StraightLane
 
 
 MAX_RANGE = 60.0  # metres a ray can see
@@ -81,7 +82,11 @@ def track_edge_segments(network, spacing=EDGE_SAMPLE_SPACING):
                     _, neighbour_lateral = lane.local_coordinates(mid)
                     boundary.append((lane, -np.sign(neighbour_lateral)))
             for lane, side in boundary:
-                count = max(2, int(np.ceil(lane.length / spacing)) + 1)
+                # A straight edge is one segment; curves are sampled every `spacing` m.
+                if isinstance(lane, StraightLane):
+                    count = 2
+                else:
+                    count = max(2, int(np.ceil(lane.length / spacing)) + 1)
                 points = np.array(
                     [
                         lane.position(s, side * lane.width_at(s) / 2)

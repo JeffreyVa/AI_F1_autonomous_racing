@@ -8,12 +8,14 @@ To add a mode, write a module like rays.py and register it in OBSERVATIONS.
 """
 from copy import deepcopy
 
-from observations import rays, relative
+from observations import grid, rays, relative
 
 
 OBSERVATIONS = {
     "relative": (relative.BASE_OBSERVATION_CONFIG, relative.RoadTrafficObservation),
     "rays": (rays.BASE_OBSERVATION_CONFIG, rays.RayObservation),
+    # Original observation, only for the old ppo_f1_agent_road_traffic_* models.
+    "grid": (grid.BASE_OBSERVATION_CONFIG, grid.GridTrafficObservation),
 }
 
 

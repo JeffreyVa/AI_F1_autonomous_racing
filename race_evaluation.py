@@ -10,18 +10,19 @@ from statistics import fmean
 
 import numpy as np
 
-from env_config import MODEL_DIR, OBSERVATION
+from env_config import BEST_OVAL_MODEL, MODEL_DIR, OBSERVATION, TRACK_SUFFIX
 from evaluation import NOISY_EVALUATION_SEED, append_to_log
 from race_env import CAR_COUNT, make_race_env
 
 
 RACE_SEEDS = range(2000, 2040)  # 40 races; the seed also picks the start slot
-EVALUATION_OPPONENTS = [MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_3011k.zip"]
+# The best oval model, on every track, until there's a better one for Monza.
+EVALUATION_OPPONENTS = [BEST_OVAL_MODEL]
 # Opponent top speeds (m/s), drawn per race from the seed, so every model
 # meets the same field. Keep in step with train_race.py.
 EVALUATION_SPEED_CAPS = (23.0, 27.0)
 EVALUATION_UNCAPPED_SHARE = 0.25
-RACE_MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_race"
+RACE_MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}{TRACK_SUFFIX}_race"
 RACE_LOG_PATH = Path(__file__).resolve().parent / "results" / "race_log.csv"
 RACE_RESULT_FIELDS = [
     "crash_rate",
