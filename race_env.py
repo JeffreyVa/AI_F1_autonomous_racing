@@ -1,4 +1,4 @@
-"""Four-car race on the training track (the oval, or Monza with F1_TRACK=monza).
+"""Four-car race on the training track (TRACK: oval, Monza, or a random one each race).
 
 RaceEnv runs the race itself: every car gets its own action each step, a
 car that crashes or leaves the track retires (it's removed from the road
@@ -24,8 +24,8 @@ from tracks import RACE_DURATIONS
 CAR_COUNT = 4
 RACE_LANES = 3  # same track as single-car training, so solo models transfer
 TRACK_LENGTH = 100  # oval only: length of the straights (highway-env default, as in training)
-# Race length in seconds per track (tracks.RACE_DURATIONS); 5 decisions a second.
-RACE_DURATION = RACE_DURATIONS[TRACK]
+# Race length in seconds is per track (tracks.RACE_DURATIONS), set every
+# reset so "mixed" races get the right length; 5 decisions a second.
 START_LINE_LONGITUDINAL = 66.0
 # (lane, metres along the start straight), pole position first. Every track
 # starts on a straight from node "a" to "b" at least ~70 m long. 12 m between
@@ -54,7 +54,7 @@ def race_config(observation=None, **overrides):
         "other_vehicles": 0,
         "no_lanes": RACE_LANES,
         "length": TRACK_LENGTH,
-        "duration": RACE_DURATIONS[overrides.get("track", TRACK)],
+        "track": TRACK,
         "screen_width": SCREEN_SIZE[0],
         "screen_height": SCREEN_SIZE[1],
     }
@@ -126,6 +126,7 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
 
     def _make_road(self):
         super()._make_road()
+        self.config["duration"] = RACE_DURATIONS[self.current_track]
         network = self.road.network
         first = network.get_lane(("a", "b", 0))
         last = network.get_lane(("a", "b", self.config["no_lanes"] - 1))
@@ -140,7 +141,7 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
     def camera_mode(self):
         if self.camera is not None:
             return self.camera
-        return CAMERAS.get(self.config.get("track", "oval"), "track")
+        return CAMERAS.get(getattr(self, "current_track", "oval"), "track")
 
     def camera_target(self):
         """World position the camera is centred on."""
@@ -353,11 +354,13 @@ class OpponentDrivers(gym.Wrapper):
 
 def make_race_env(opponent_pool, render_mode=None, observation=None,
                   race_until="ego_out", random_grid=True, deterministic_opponents=True,
-                  speed_cap_range=None, uncapped_share=0.0):
-    """Single-car view of a race: car 0 is controlled, the rest by opponent_pool."""
+                  speed_cap_range=None, uncapped_share=0.0, track=None):
+    """Single-car view of a race: car 0 is controlled, the rest by opponent_pool.
+
+    track: "oval", "monza" or "mixed" (default TRACK)."""
     observation = observation or OBSERVATION
     base_env = RaceEnv(
-        config=race_config(observation),
+        config=race_config(observation, track=track or TRACK),
         render_mode=render_mode,
         race_until=race_until,
         random_grid=random_grid,

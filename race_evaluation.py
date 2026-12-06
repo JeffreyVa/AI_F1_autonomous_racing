@@ -1,7 +1,8 @@
 """Evaluate a model as car 0 in a four-car race against fixed opponents.
 
-Opponents are always the same models (EVALUATION_OPPONENTS), so results
-are comparable between training runs even when training uses self-play.
+Opponents are always the same models (EVALUATION_OPPONENTS, one set per
+track), so results are comparable between training runs even when training
+uses self-play. A track whose opponent file doesn't exist yet is skipped.
 """
 import argparse
 from dataclasses import dataclass
@@ -10,19 +11,24 @@ from statistics import fmean
 
 import numpy as np
 
-from env_config import BEST_OVAL_MODEL, MODEL_DIR, OBSERVATION, TRACK_SUFFIX
+from env_config import BEST_OVAL_MODEL, EVALUATION_TRACKS, MODEL_DIR, OBSERVATION
 from evaluation import NOISY_EVALUATION_SEED, append_to_log
 from race_env import CAR_COUNT, make_race_env
 
 
 RACE_SEEDS = range(2000, 2040)  # 40 races; the seed also picks the start slot
-# The best oval model, on every track, until there's a better one for Monza.
-EVALUATION_OPPONENTS = [BEST_OVAL_MODEL]
+# Fixed opponents per track. The oval model can't get round Monza (no
+# braking), so Monza needs its own: once the model laps Monza reliably,
+# copy that snapshot to ppo_f1_agent_<observation>_best_monza.zip.
+EVALUATION_OPPONENTS = {
+    "oval": [BEST_OVAL_MODEL],
+    "monza": [MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_monza.zip"],
+}
 # Opponent top speeds (m/s), drawn per race from the seed, so every model
 # meets the same field. Keep in step with train_race.py.
 EVALUATION_SPEED_CAPS = (23.0, 27.0)
 EVALUATION_UNCAPPED_SHARE = 0.25
-RACE_MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}{TRACK_SUFFIX}_race"
+RACE_MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_race"  # one race model, every track
 RACE_LOG_PATH = Path(__file__).resolve().parent / "results" / "race_log.csv"
 RACE_RESULT_FIELDS = [
     "crash_rate",
@@ -77,12 +83,25 @@ class RaceResult:
         )
 
 
-def evaluate_race(model, opponents=None, seeds=RACE_SEEDS, deterministic=True):
-    """Race `model` as car 0 once per seed and summarise how it did."""
+def race_tracks():
+    """Evaluation tracks whose fixed opponents exist; prints the ones skipped."""
+    ready = []
+    for track in EVALUATION_TRACKS:
+        missing = [path.name for path in EVALUATION_OPPONENTS[track] if not path.exists()]
+        if missing:
+            print(f"Skipping {track} race evaluation: no {', '.join(missing)} yet")
+        else:
+            ready.append(track)
+    return ready
+
+
+def evaluate_race(model, opponents=None, seeds=RACE_SEEDS, deterministic=True, track="oval"):
+    """Race `model` as car 0 on `track` once per seed and summarise how it did."""
     env = make_race_env(
-        opponents or EVALUATION_OPPONENTS,
+        opponents or EVALUATION_OPPONENTS[track],
         speed_cap_range=EVALUATION_SPEED_CAPS,
         uncapped_share=EVALUATION_UNCAPPED_SHARE,
+        track=track,
     )
     crashes = off_roads = finishes = wins = 0
     speeds, distances, positions, gained, overtakes, overtaken = [], [], [], [], [], []
@@ -133,15 +152,16 @@ def evaluate_race(model, opponents=None, seeds=RACE_SEEDS, deterministic=True):
     )
 
 
-def evaluate_race_both(model, opponents=None, seeds=RACE_SEEDS):
+def evaluate_race_both(model, opponents=None, seeds=RACE_SEEDS, track="oval"):
     """(deterministic result, noisy result) on the same races."""
-    deterministic = evaluate_race(model, opponents, seeds)
+    deterministic = evaluate_race(model, opponents, seeds, track=track)
     model.set_random_seed(NOISY_EVALUATION_SEED)
-    noisy = evaluate_race(model, opponents, seeds, deterministic=False)
+    noisy = evaluate_race(model, opponents, seeds, deterministic=False, track=track)
     return deterministic, noisy
 
 
-def log_race_result(snapshot_name, num_timesteps, deterministic, noisy, settings=None):
+def log_race_result(snapshot_name, num_timesteps, deterministic, noisy, settings=None,
+                    track="oval"):
     append_to_log(
         snapshot_name,
         num_timesteps,
@@ -150,6 +170,7 @@ def log_race_result(snapshot_name, num_timesteps, deterministic, noisy, settings
         settings=settings,
         log_path=RACE_LOG_PATH,
         result_fields=RACE_RESULT_FIELDS,
+        track=track,
     )
 
 
@@ -165,21 +186,31 @@ def main():
         action="store_true",
         help=f"run with and without noise and append each model to {RACE_LOG_PATH.name}",
     )
+    parser.add_argument(
+        "--track",
+        choices=EVALUATION_TRACKS,
+        action="append",
+        help="track to race on (repeatable; default: every track with opponents)",
+    )
     args = parser.parse_args()
     paths = [Path(p) for p in args.models] or [RACE_MODEL_PATH.with_suffix(".zip")]
-    print(f"Opponents: {', '.join(Path(p).name for p in EVALUATION_OPPONENTS)}")
+    tracks = args.track or race_tracks()
+    for track in tracks:
+        print(f"Opponents on {track}: {', '.join(p.name for p in EVALUATION_OPPONENTS[track])}")
 
     for path in paths:
         print(f"Racing {path.name}")
         model = PPO.load(str(path), device="cpu")
-        if not args.log:
-            print(evaluate_race(model))
-            continue
-        deterministic, noisy = evaluate_race_both(model)
-        print(f"  without noise: {deterministic}")
-        print(f"  with noise:    {noisy}")
-        log_race_result(path.stem, model.num_timesteps, deterministic, noisy)
-        print(f"  logged to {RACE_LOG_PATH}")
+        for track in tracks:
+            if not args.log:
+                print(f"  {track}: {evaluate_race(model, track=track)}")
+                continue
+            deterministic, noisy = evaluate_race_both(model, track=track)
+            print(f"  {track} without noise: {deterministic}")
+            print(f"  {track} with noise:    {noisy}")
+            log_race_result(path.stem, model.num_timesteps, deterministic, noisy, track=track)
+        if args.log:
+            print(f"  logged to {RACE_LOG_PATH}")
 
 
 if __name__ == "__main__":

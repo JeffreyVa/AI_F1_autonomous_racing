@@ -2,6 +2,8 @@
 
 "oval" is highway-env's racetrack-oval (built by highway-env itself).
 "monza" is a scaled-down Monza, laid out below as a list of pieces.
+"mixed" picks one of them at random every episode (MIXED_TRACK_WEIGHTS), so
+a single model learns to drive all of them.
 
 A layout is driven like a turtle: start at the origin heading along +x
 and follow the pieces in order. The pieces named in CLOSING_STRAIGHTS
@@ -14,45 +16,60 @@ from highway_env.road.lane import CircularLane, LineType, StraightLane
 from highway_env.road.road import RoadNetwork
 
 
-TRACKS = ("oval", "monza")
+TRACKS = ("oval", "monza")  # real tracks
+TRACK_CHOICES = TRACKS + ("mixed",)  # what config["track"] / F1_TRACK accept
+# Chance of each track per episode when the track is "mixed".
+MIXED_TRACK_WEIGHTS = {"oval": 0.5, "monza": 0.5}
 LANE_WIDTH = 5.0  # metres, same as the oval
 
 # ---- Monza -----------------------------------------------------------------
-# Roughly 1:4 scale (real lap 5.8 km, this one 1.41 km).
-# Corners can't be scaled that much or they'd be impossible at these speeds,
-# so the tightest radius (track middle) is 16 m, 11 m on the inside lane
-# (the oval's tightest is 20 m, 15 m inside):
-# the chicanes need braking, the rest is flat out.
+# Fitted to the real centreline (TUMFTM racetrack-database, Monza.csv) at
+# 1:4 scale (real lap 5.79 km, this one 1.47 km): every corner turns the
+# real angle, and straights and corner lengths are the real ones x 0.25.
+# Corners can't be scaled that far or they'd be impossible at these speeds,
+# so no radius (track middle) is below 16 m, 11 m on the inside lane (the
+# oval's tightest is 20 m, 15 m inside). That makes the chicanes a bit
+# bigger than true scale.
 # (name, kind, length in m for straights / (radius m, degrees) for arcs).
 # Degrees: positive = right turn, negative = left.
 MONZA_LAYOUT = (
     ("start straight", "straight", 160.0),  # grid + start line live here
     ("main straight", "straight", None),  # solved: closes the lap along the straight
-    ("Rettifilo 1", "arc", (16.0, 75.0)),
-    ("Rettifilo link", "straight", 12.0),
-    ("Rettifilo 2", "arc", (16.0, -75.0)),
-    ("to Curva Grande", "straight", 40.0),
-    ("Curva Grande", "arc", (80.0, 65.0)),
+    ("Rettifilo 1", "arc", (16.0, 79.9)),
+    ("Rettifilo 2", "arc", (16.0, -100.2)),
+    ("to Curva Grande", "straight", 12.5),
+    ("Curva Grande", "arc", (97.0, 100.3)),
     ("to Roggia", "straight", None),  # solved: closes the lap sideways
-    ("Roggia 1", "arc", (18.0, -50.0)),
-    ("Roggia link", "straight", 8.0),
-    ("Roggia 2", "arc", (18.0, 50.0)),
-    ("to Lesmo", "straight", 45.0),
-    ("Lesmo 1", "arc", (28.0, 75.0)),
-    ("between Lesmos", "straight", 45.0),
-    ("Lesmo 2", "arc", (26.0, 60.0)),
-    ("Serraglio", "straight", 200.0),
-    ("Ascari 1", "arc", (30.0, -35.0)),
-    ("Ascari 2", "arc", (24.0, 70.0)),
-    ("Ascari 3", "arc", (34.0, -35.0)),
-    ("back straight", "straight", 260.0),  # converges on the main straight
-    ("Parabolica entry", "arc", (34.0, 70.0)),  # tightens, then opens onto the straight
-    ("Parabolica exit", "arc", (55.0, 90.0)),
+    ("Roggia 1", "arc", (16.0, -65.0)),
+    ("Roggia 2", "arc", (24.9, 51.4)),
+    ("to Lesmo", "straight", 55.0),
+    ("Lesmo 1", "arc", (22.2, 103.0)),
+    ("between Lesmos", "straight", 51.2),
+    ("Lesmo 2", "arc", (17.3, 66.2)),
+    ("Serraglio", "straight", 87.5),
+    ("Serraglio kink", "arc", (59.9, -11.9)),
+    ("to Ascari", "straight", 149.9),
+    ("Ascari 1", "arc", (16.5, -54.1)),
+    ("Ascari 2", "arc", (33.5, 57.6)),
+    ("Ascari 3", "arc", (17.7, -46.4)),
+    ("back straight", "straight", 232.4),  # parallel to the main straight
+    ("Parabolica", "arc", (33.1, 179.2)),
 )
 CLOSING_STRAIGHTS = ("main straight", "to Roggia")
 
 # Race length in seconds per track. The oval lap is ~330 m.
 RACE_DURATIONS = {"oval": 120, "monza": 200}  # ~8 oval laps, ~3.5 Monza laps (at 25-27 m/s)
+
+
+def pick_track(track, rng):
+    """The real track to build: `track` itself, or a random one for "mixed"."""
+    if track not in TRACK_CHOICES:
+        raise ValueError(f"Unknown track {track!r}; choose one of {TRACK_CHOICES}")
+    if track != "mixed":
+        return track
+    names = list(MIXED_TRACK_WEIGHTS)
+    weights = np.array([MIXED_TRACK_WEIGHTS[name] for name in names], dtype=float)
+    return names[int(rng.choice(len(names), p=weights / weights.sum()))]
 
 
 def _direction(heading):

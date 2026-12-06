@@ -5,7 +5,7 @@ from highway_env.road.road import Road
 from highway_env.utils import are_polygons_intersecting
 from highway_env.vehicle.behavior import IDMVehicle
 
-from tracks import TRACKS, build_road_network, track_bounds
+from tracks import build_road_network, pick_track, track_bounds
 
 
 class ContactOnlyRoad(Road):
@@ -47,8 +47,10 @@ class ContactOnlyRoad(Road):
 class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
     """Racetrack where only touching counts as a crash.
 
-    config["track"] picks the layout: "oval" (highway-env's own) or any
-    other name in tracks.TRACKS. Despite the class name, every track works.
+    config["track"] picks the layout: "oval" (highway-env's own), any other
+    name in tracks.TRACKS, or "mixed" for a random track every episode.
+    current_track is the one built for this episode. Despite the class
+    name, every track works.
     config["camera"] when watching: "follow" (highway-env's camera that
     follows the car) or "track" (fixed, zoomed out to show the whole track).
     """
@@ -92,9 +94,7 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
         return super().render()
 
     def _make_road(self) -> None:
-        track = self.config["track"]
-        if track not in TRACKS:
-            raise ValueError(f"Unknown track {track!r}; choose one of {TRACKS}")
+        self.current_track = track = pick_track(self.config["track"], self.np_random)
         if track == "oval":
             super()._make_road()
         else:
@@ -120,6 +120,9 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
         for road_entity in self.road.vehicles + self.road.objects:
             road_entity.road = self.road
         self.track_centre, self.track_size = track_bounds(self.road.network)
+        if self.viewer is not None and self.camera_mode != "follow":
+            # The track can change between episodes ("mixed"): refit the camera.
+            self.viewer.sim_surface.scaling = self.camera_scaling()
 
     def _make_vehicles(self) -> None:
         rng = self.np_random

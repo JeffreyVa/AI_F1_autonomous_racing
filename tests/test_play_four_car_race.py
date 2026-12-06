@@ -24,7 +24,7 @@ class StraightDriver:
 
 class FourCarRaceTests(unittest.TestCase):
     def setUp(self):
-        self.base_env = RaceEnv(config=race_config())
+        self.base_env = RaceEnv(config=race_config(track="oval"))
         self.env = wrap_observation(self.base_env, OBSERVATION)
 
     def tearDown(self):
@@ -55,7 +55,7 @@ class FourCarRaceTests(unittest.TestCase):
         self.assertFalse(start_line.check_collisions)
 
     def test_random_grid_puts_car_zero_in_different_slots(self):
-        env = RaceEnv(config=race_config(), random_grid=True)
+        env = RaceEnv(config=race_config(track="oval"), random_grid=True)
         try:
             slots = set()
             for seed in range(20):
@@ -116,7 +116,7 @@ class FourCarRaceTests(unittest.TestCase):
 
 class OpponentDriversTests(unittest.TestCase):
     def test_opponents_drive_and_learner_sees_a_single_car_env(self):
-        base_env = RaceEnv(config=race_config())
+        base_env = RaceEnv(config=race_config(track="oval"))
         env = OpponentDrivers(wrap_observation(base_env, OBSERVATION), ["unused"])
         env.reset = lambda **kwargs: env.env.reset(**kwargs)  # skip model loading
         env.drivers = [None] + [StraightDriver()] * (CAR_COUNT - 1)

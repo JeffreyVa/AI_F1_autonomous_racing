@@ -12,7 +12,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv
 
-from env_config import BEST_OVAL_MODEL, MODEL_DIR, MODEL_PATH, TRACK
+from env_config import BEST_OVAL_MODEL, MODEL_DIR, TRACK
 from race_env import make_race_env
 from race_evaluation import (
     EVALUATION_OPPONENTS,
@@ -21,6 +21,7 @@ from race_evaluation import (
     evaluate_race,
     evaluate_race_both,
     log_race_result,
+    race_tracks,
 )
 from train_agent import TrackReward
 from train_agent_parallel import back_up_existing_model, snapshot_path
@@ -36,13 +37,8 @@ OFF_TRACK_PENALTY = 10.0
 CRASH_PENALTY = 10.0
 GAMMA = 0.99
 
-# Model the race model starts from on its very first run: the best oval
-# model, or on another track that track's solo model if one has been trained.
-START_MODEL = (
-    MODEL_PATH.with_suffix(".zip")
-    if TRACK != "oval" and MODEL_PATH.with_suffix(".zip").exists()
-    else BEST_OVAL_MODEL
-)
+# Model the race model starts from on its very first run.
+START_MODEL = BEST_OVAL_MODEL
 
 # Opponents for training; each opponent car picks one at random every race.
 # "self" = a copy of the learning model as it was at the start of this run,
@@ -96,7 +92,10 @@ def main():
     shutil.copy2(source, SELF_OPPONENT_PATH)
     opponent_pool = resolve_opponent_pool(OPPONENT_POOL)
     print("Training opponents:", ", ".join(sorted({p.split("/")[-1] for p in opponent_pool})))
-    print("Evaluation opponents:", ", ".join(p.name for p in EVALUATION_OPPONENTS))
+    print(f"Training on: {TRACK}")
+    eval_tracks = race_tracks()
+    for track in eval_tracks:
+        print(f"Evaluation opponents on {track}:", ", ".join(p.name for p in EVALUATION_OPPONENTS[track]))
 
     env = make_vec_env(
         partial(make_training_env, opponent_pool),
@@ -110,8 +109,9 @@ def main():
         if continuing:
             back_up_existing_model(model, model_path=RACE_MODEL_PATH)
 
-        baseline = evaluate_race(model)
-        print(f"\nRace evaluation before training: {baseline}")
+        baseline = {track: evaluate_race(model, track=track) for track in eval_tracks}
+        for track, result in baseline.items():
+            print(f"\n[{track}] Race evaluation before training: {result}")
 
         model.learn(total_timesteps=TOTAL_TIMESTEPS, reset_num_timesteps=False)
         MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -120,24 +120,23 @@ def main():
         model.save(str(snapshot))
         print(f"Saved {race_model_file.name} and snapshot {snapshot.name}")
 
-        trained, trained_noisy = evaluate_race_both(model)
-        print(f"\nRace evaluation before training: {baseline}")
-        print(f"Race evaluation after training:  {trained}")
-        print(f"After training, with noise:      {trained_noisy}")
-        log_race_result(
-            snapshot.stem,
-            model.num_timesteps,
-            trained,
-            trained_noisy,
-            settings={
-                "learning_rate": model.learning_rate,
-                "gamma": model.gamma,
-                "crash_penalty": CRASH_PENALTY,
-                "off_track_penalty": OFF_TRACK_PENALTY,
-                "run_label": RUN_LABEL,
-            },
-        )
-        print(f"Logged to {RACE_LOG_PATH}")
+        settings = {
+            "learning_rate": model.learning_rate,
+            "gamma": model.gamma,
+            "crash_penalty": CRASH_PENALTY,
+            "off_track_penalty": OFF_TRACK_PENALTY,
+            "run_label": RUN_LABEL,
+        }
+        for track in eval_tracks:
+            trained, trained_noisy = evaluate_race_both(model, track=track)
+            print(f"\n[{track}] Race evaluation before training: {baseline[track]}")
+            print(f"[{track}] Race evaluation after training:  {trained}")
+            print(f"[{track}] After training, with noise:      {trained_noisy}")
+            log_race_result(
+                snapshot.stem, model.num_timesteps, trained, trained_noisy,
+                settings=settings, track=track,
+            )
+        print(f"Logged to {RACE_LOG_PATH} (one row per track)")
     finally:
         env.close()
 

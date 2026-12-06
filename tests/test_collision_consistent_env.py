@@ -49,7 +49,7 @@ class CollisionConsistentEnvTests(unittest.TestCase):
         self.assertTrue(second.crashed)
 
     def test_custom_env_keeps_dynamic_ego_and_default_idm_opponent(self):
-        env = make_env(observation="relative")
+        env = make_env(observation="relative", track="oval")
         try:
             obs, _ = env.reset(seed=0)
             base_env = env.unwrapped
@@ -74,7 +74,7 @@ class CollisionConsistentEnvTests(unittest.TestCase):
             env.close()
 
     def test_traffic_observation_is_in_ego_frame(self):
-        env = make_env(observation="relative")
+        env = make_env(observation="relative", track="oval")
         try:
             env.reset(seed=0)
             base_env = env.unwrapped

@@ -30,7 +30,7 @@ class ObservationRegistryTests(unittest.TestCase):
     def test_every_mode_builds_an_env_matching_its_space(self):
         for name in OBSERVATIONS:
             with self.subTest(observation=name):
-                env = make_env(observation=name)
+                env = make_env(observation=name, track="oval")
                 try:
                     obs, _ = env.reset(seed=0)
                     self.assertTrue(env.observation_space.contains(obs))
@@ -41,7 +41,7 @@ class ObservationRegistryTests(unittest.TestCase):
 
     def test_unknown_mode_is_rejected(self):
         with self.assertRaises(ValueError):
-            make_env(observation="sonar")
+            make_env(observation="sonar", track="oval")
 
 
 class RaySegmentTests(unittest.TestCase):
@@ -58,7 +58,7 @@ class RaySegmentTests(unittest.TestCase):
 
 class RayObservationTests(unittest.TestCase):
     def setUp(self):
-        self.env = make_env(observation="rays")
+        self.env = make_env(observation="rays", track="oval")
         self.env.reset(seed=0)
         self.ray_env = self.env.get_wrapper_attr("cast").__self__
         self.assertIsInstance(self.ray_env, RayObservation)
@@ -130,7 +130,7 @@ class RayObservationTests(unittest.TestCase):
 
 class GridObservationTests(unittest.TestCase):
     def test_grid_matches_the_road_traffic_models_input(self):
-        env = make_env(observation="grid")
+        env = make_env(observation="grid", track="oval")
         try:
             obs, _ = env.reset(seed=0)
             self.assertEqual(env.observation_space["road"].shape, (2, 12, 12))

@@ -1,0 +1,4 @@
+observation,inputs,policy_parameters,ms_per_step,sees_ahead_m,track_info,car_info
+rays,98,21189,2.3,60,32 wall distances (exact),"32 rays: car distance + closing speed"
+relative,409,60997,7.7,36,16x12 on-road grid (3 m cells),"grid presence + 4 nearest cars, car frame"
+grid,313,48709,9.7,18,12x12 on-road grid (3 m cells),"grid presence + 4 nearest cars, world axes"

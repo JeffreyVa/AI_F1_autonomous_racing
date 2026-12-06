@@ -46,8 +46,8 @@ class MonzaLayoutTests(unittest.TestCase):
                     _, lateral = right.local_coordinates(left.position(s * right.length / left.length, 0.0))
                     self.assertAlmostEqual(abs(lateral), LANE_WIDTH, delta=0.5)
 
-    def test_lap_is_about_1_4_km_and_starts_on_a_long_straight(self):
-        self.assertAlmostEqual(lap_length(self.network), 1410.0, delta=30.0)
+    def test_lap_is_about_1_5_km_and_starts_on_a_long_straight(self):
+        self.assertAlmostEqual(lap_length(self.network), 1470.0, delta=30.0)
         start = self.network.get_lane(("a", "b", 0))
         self.assertGreater(start.length, max(longitudinal for _, longitudinal in START_GRID) + 20)
 
@@ -55,7 +55,7 @@ class MonzaLayoutTests(unittest.TestCase):
         lengths = solve_closing_lengths()
         self.assertTrue(all(length > 0 for length in lengths.values()))
         broken = tuple(
-            (name, kind, (16.0, 80.0) if name == "Rettifilo 1" else params)
+            (name, kind, (16.0, 90.0) if name == "Rettifilo 1" else params)
             for name, kind, params in MONZA_LAYOUT
         )
         with self.assertRaises(ValueError):
@@ -82,7 +82,7 @@ class MonzaEnvTests(unittest.TestCase):
         try:
             obs, _ = env.reset(seed=0)
             self.assertTrue(env.observation_space.contains(obs))
-            self.assertAlmostEqual(lap_length(env.unwrapped.road.network), 1410.0, delta=30.0)
+            self.assertAlmostEqual(lap_length(env.unwrapped.road.network), 1470.0, delta=30.0)
             self.assertTrue(env.unwrapped.vehicle.on_road)
         finally:
             env.close()
@@ -131,11 +131,26 @@ class MonzaEnvTests(unittest.TestCase):
         finally:
             env.close()
 
-    def test_oval_is_still_the_default(self):
-        env = CollisionConsistentRacetrackEnvOval(config=build_env_config())
+    def test_mixed_track_picks_both_tracks_and_sets_race_length(self):
+        env = RaceEnv(config=race_config(track="mixed"))
+        try:
+            seen = {}
+            for seed in range(20):
+                env.reset(seed=seed)
+                seen[env.current_track] = env.config["duration"]
+            self.assertEqual(seen, {name: RACE_DURATIONS[name] for name in ("oval", "monza")})
+            env.reset(seed=3)
+            first = env.current_track
+            env.reset(seed=3)
+            self.assertEqual(env.current_track, first)  # same seed, same track
+        finally:
+            env.close()
+
+    def test_oval_track_is_highway_envs_oval(self):
+        env = CollisionConsistentRacetrackEnvOval(config=build_env_config(track="oval"))
         try:
             env.reset(seed=0)
-            self.assertEqual(env.config["track"], "oval")
+            self.assertEqual(env.current_track, "oval")
             self.assertEqual(env.camera_mode, "follow")
             self.assertEqual(len(env.road.network.graph), 8)
         finally:

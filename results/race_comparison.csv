@@ -1,0 +1,4 @@
+model,observation,line,track,steps_k,crash_rate,off_road_rate,finish_rate,mean_speed,km_per_race,mean_position,win_rate,positions_gained,overtakes_per_race,overtaken_per_race,minutes
+ppo_f1_agent_rays_race_3512k,rays,race,oval,3512,0.75,0.025,0.225,27.58,1.362,1.98,0.2,0.62,1.4,0.25,0.7
+ppo_f1_agent_rays_best_3011k,rays,race,oval,3011,0.1,0.0,0.9,25.13,2.786,2.55,0.2,0.05,0.3,0.25,1.9
+ppo_f1_agent_rays_race_4014k,rays,race,oval,4014,0.075,0.025,0.9,25.91,2.908,1.43,0.675,1.18,1.75,0.47,1.6

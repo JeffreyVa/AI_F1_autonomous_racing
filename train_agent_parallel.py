@@ -4,8 +4,8 @@ import shutil
 from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv
-from env_config import BEST_OVAL_MODEL, FINETUNED_MODEL_PATH, MODEL_DIR, MODEL_PATH, TRACK, make_env
-from evaluation import LOG_PATH, append_to_log, evaluate_both, evaluate_model
+from env_config import EVALUATION_TRACKS, FINETUNED_MODEL_PATH, MODEL_DIR, MODEL_PATH, TRACK, make_env
+from evaluation import EVALUATION_WORKERS, LOG_PATH, append_to_log, evaluate_runs
 from train_agent import TrackReward
 
 
@@ -25,7 +25,7 @@ GAMMA = 0.99  # SB3 default
 
 # Added to snapshot names so runs branching from the same model don't
 # overwrite each other, e.g. "gamma0.995" -> ppo_f1_agent_rays_2007k_gamma0.995.zip.
-RUN_LABEL = "lr3e-5_pen10"
+RUN_LABEL = "mixed_monza2_lr5e-5"
 
 # Used when MODEL_PATH does not exist yet (fresh model).
 NEW_MODEL_KWARGS = {
@@ -37,8 +37,8 @@ NEW_MODEL_KWARGS = {
 }
 # Overrides applied when continuing an existing model.
 FINETUNE_OVERRIDES = {
-    "learning_rate": 3e-5,
-    "n_steps": 256,
+    "learning_rate": 5e-5,
+    "n_steps": 1024,
     "batch_size": 64,
     "gamma": GAMMA,
 }
@@ -78,16 +78,6 @@ def load_or_create_model(env):
             device="cpu",
         )
 
-    if TRACK != "oval" and BEST_OVAL_MODEL.exists():
-        # New track: start from the best oval driver instead of from scratch.
-        print(f"No model at {MODEL_PATH.name}; starting from {BEST_OVAL_MODEL.name}")
-        return PPO.load(
-            str(BEST_OVAL_MODEL),
-            env=env,
-            custom_objects=FINETUNE_OVERRIDES,
-            device="cpu",
-        )
-
     print(f"No model at {MODEL_PATH.name}; training a fresh one")
     return PPO(
         "MultiInputPolicy",
@@ -110,8 +100,13 @@ def main():
         model = load_or_create_model(env)
         back_up_existing_model(model)
 
-        baseline = evaluate_model(model)
-        print(f"\nEvaluation before training: {baseline}")
+        print(f"Training on: {TRACK}")
+        print(f"Evaluating on {EVALUATION_WORKERS} worker processes")
+        baseline = dict(zip(EVALUATION_TRACKS, evaluate_runs(
+            model, [(track, True) for track in EVALUATION_TRACKS]
+        )))
+        for track, result in baseline.items():
+            print(f"\nEvaluation before training ({track}): {result}")
 
         print("=== Default config ===")
         pprint.pprint(env.get_attr("config")[0])
@@ -135,24 +130,29 @@ def main():
         model.save(str(snapshot))  # permanent copy of this point in training
         print(f"Saved {FINETUNED_MODEL_PATH.name}.zip and snapshot {snapshot.name}")
 
-        trained, trained_noisy = evaluate_both(model)
-        print(f"\nEvaluation before training: {baseline}")
-        print(f"Evaluation after training:  {trained}")
-        print(f"After training, with noise: {trained_noisy}")
-        append_to_log(
-            snapshot.stem,
-            model.num_timesteps,
-            trained,
-            trained_noisy,
-            settings={
-                "learning_rate": model.learning_rate,
-                "gamma": model.gamma,
-                "crash_penalty": CRASH_PENALTY,
-                "off_track_penalty": OFF_TRACK_PENALTY,
-                "run_label": RUN_LABEL,
-            },
-        )
-        print(f"Logged to {LOG_PATH}")
+        settings = {
+            "learning_rate": model.learning_rate,
+            "gamma": model.gamma,
+            "crash_penalty": CRASH_PENALTY,
+            "off_track_penalty": OFF_TRACK_PENALTY,
+            "run_label": RUN_LABEL,
+        }
+        runs = [(track, deterministic) for track in EVALUATION_TRACKS for deterministic in (True, False)]
+        results = dict(zip(runs, evaluate_runs(model, runs)))  # all episodes in one pool
+        for track in EVALUATION_TRACKS:
+            trained, trained_noisy = results[track, True], results[track, False]
+            print(f"\n[{track}] Evaluation before training: {baseline[track]}")
+            print(f"[{track}] Evaluation after training:  {trained}")
+            print(f"[{track}] After training, with noise: {trained_noisy}")
+            append_to_log(
+                snapshot.stem,
+                model.num_timesteps,
+                trained,
+                trained_noisy,
+                settings=settings,
+                track=track,
+            )
+        print(f"Logged to {LOG_PATH} (one row per track)")
     finally:
         env.close()
 

@@ -2,6 +2,7 @@
 
     python play_agent.py                                   # current model, camera follows the car
     python play_agent.py models/ppo_f1_agent_road_traffic_8.zip --camera track
+    python play_agent.py --track monza
 
 The observation is worked out from the model file, so old models (e.g. the
 road_traffic ones, which use the "grid" observation) load without changing
@@ -15,6 +16,7 @@ from stable_baselines3 import PPO
 
 from env_config import ENV_ID, FINETUNED_MODEL_PATH, TRACK, SteeringRateLimit, build_env_config
 from observations import OBSERVATIONS, wrap_observation
+from tracks import TRACK_CHOICES
 
 
 SEED = 3
@@ -44,13 +46,15 @@ def main():
     )
     parser.add_argument("--camera", choices=("follow", "track"), default=CAMERA)
     parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument(
+        "--track", choices=TRACK_CHOICES, default=TRACK,
+        help=f"default: F1_TRACK or {TRACK!r} (mixed = random track)",
+    )
     args = parser.parse_args()
 
     model = PPO.load(args.model, device="cpu")
     observation = observation_for(model)
-    print(f"{Path(args.model).name}: {observation} observation, track {TRACK}, camera {args.camera}")
-
-    config = build_env_config(observation, camera=args.camera)
+    config = build_env_config(observation, camera=args.camera, track=args.track)
     if args.camera == "track":
         config["screen_width"], config["screen_height"] = TRACK_VIEW_SCREEN_SIZE
     env = SteeringRateLimit(
@@ -58,6 +62,10 @@ def main():
     )
     try:
         obs, _ = env.reset(seed=args.seed)
+        print(
+            f"{Path(args.model).name}: {observation} observation, "
+            f"track {env.unwrapped.current_track}, camera {args.camera}"
+        )
         while True:
             action, _ = model.predict(obs, deterministic=True)
             obs, _, terminated, truncated, _ = env.step(action)
