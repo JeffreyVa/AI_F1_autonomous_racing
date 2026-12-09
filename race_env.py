@@ -37,6 +37,20 @@ CAR_COLORS = ((50, 200, 0), (30, 120, 255), (255, 150, 0), (180, 60, 220))
 CAR_COLOR_NAMES = ("green", "blue", "orange", "purple")
 # How hard a speed-capped car brakes per m/s over its cap (1.0 = full brake).
 SPEED_CAP_GAIN = 0.5
+# Slipstream. There is no drag in the sim: cars are limited by corners, not
+# power (the solo models cruise at 30-35 m/s with the hard cap at 40). So
+# racing gets an engine top speed that only bites on the straights, and a car
+# in another's tow may go up to SLIPSTREAM_BOOST faster: it can close up and
+# pass into the next braking zone. SLIPSTREAM = False restores the old physics.
+SLIPSTREAM = False  # off: back to single-car training for now
+# m/s, every car, out of the tow. Per track, set just under the solo models'
+# top speed there (oval ~33.5, Monza ~36.5), so it only bites on the straights.
+ENGINE_TOP_SPEED = {"oval": 31.0, "monza": 34.0}  # other tracks: 34
+SLIPSTREAM_BOOST = 4.0  # m/s extra top speed in a full tow
+SLIPSTREAM_FULL = 10.0  # m behind the car ahead (nose to nose): full tow
+SLIPSTREAM_RANGE = 25.0  # m: the tow fades to nothing by here
+SLIPSTREAM_WIDTH = 2.5  # m sideways from the car ahead's line
+SLIPSTREAM_MAX_ANGLE = np.radians(30)  # cars must point roughly the same way
 # Window size in pixels when watching.
 SCREEN_SIZE = (1000, 620)
 # Camera when watching, per track:
@@ -44,7 +58,7 @@ SCREEN_SIZE = (1000, 620)
 #   "leader" = follows the car in the lead (switches when it changes)
 #   a car index (0-3) = follows that car
 # The oval fits on screen; Monza zoomed out makes the cars ~8 px long.
-CAMERAS = {"oval": "track", "monza": "leader"}
+CAMERAS = {"oval": "track", "monza": "leader", "silverstone": "leader", "shanghai": "leader", "spa": "leader", "hungaroring": "leader"}
 FOLLOW_VIEW_WIDTH = 200.0  # metres of track across the window when following a car
 
 
@@ -112,6 +126,8 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
         self.grid_slots = []
         self.overtakes = 0
         self.times_overtaken = 0
+        self.slipstream = np.zeros(0)  # tow strength per car, 0-1, this step
+        self.ego_tow_steps = 0
         super().__init__(config=deepcopy(config or RACE_CONFIG), render_mode=render_mode)
 
     @property
@@ -183,6 +199,36 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
         self.progress = np.array([START_GRID[slot][1] for slot in slots], dtype=float)
         self.overtakes = 0
         self.times_overtaken = 0
+        self.slipstream = np.zeros(self.car_count)
+        self.ego_tow_steps = 0
+
+    def _tow_strength(self, follower, leader):
+        """0-1: how much of `leader`'s slipstream `follower` is in."""
+        if abs(np.angle(np.exp(1j * (leader.heading - follower.heading)))) > SLIPSTREAM_MAX_ANGLE:
+            return 0.0
+        forward = np.array([np.cos(follower.heading), np.sin(follower.heading)])
+        offset = leader.position - follower.position
+        ahead = float(np.dot(offset, forward))
+        sideways = abs(float(forward[0] * offset[1] - forward[1] * offset[0]))
+        if ahead <= 0.0 or ahead >= SLIPSTREAM_RANGE or sideways > SLIPSTREAM_WIDTH:
+            return 0.0
+        return float(np.clip((SLIPSTREAM_RANGE - ahead) / (SLIPSTREAM_RANGE - SLIPSTREAM_FULL), 0.0, 1.0))
+
+    def _apply_slipstream(self):
+        """Set each racing car's top speed from the tow it's in."""
+        cars = self.controlled_vehicles
+        racing = [index for index in range(self.car_count) if not self.retired[index]]
+        for index in racing:
+            self.slipstream[index] = max(
+                (self._tow_strength(cars[index], cars[other]) for other in racing if other != index),
+                default=0.0,
+            )
+            # Instance attribute: highway-env's clip_actions stops acceleration above it.
+            cars[index].MAX_SPEED = (
+                ENGINE_TOP_SPEED.get(self.current_track, 34.0) + SLIPSTREAM_BOOST * self.slipstream[index]
+            )
+        if not self.retired[0] and self.slipstream[0] > 0.0:
+            self.ego_tow_steps += 1
 
     def _car_is_out(self, vehicle):
         if vehicle.crashed:
@@ -205,6 +251,9 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
         for index in range(1, self.car_count):
             if not self.retired[index]:
                 cars[index].act(self.action_type.get_action(actions[index]))
+
+        if SLIPSTREAM:
+            self._apply_slipstream()
 
         before = [(car.position.copy(), car.heading) for car in cars]
         racing_before = [not out for out in self.retired]
@@ -258,6 +307,7 @@ class RaceEnv(CollisionConsistentRacetrackEnvOval):
             "start_position": int(self.grid_slots[0]) + 1,
             "overtakes": self.overtakes,
             "times_overtaken": self.times_overtaken,
+            "tow_steps": self.ego_tow_steps,  # decisions car 0 spent in a slipstream
             "retired": list(self.retired),
         }
 
@@ -357,7 +407,7 @@ def make_race_env(opponent_pool, render_mode=None, observation=None,
                   speed_cap_range=None, uncapped_share=0.0, track=None):
     """Single-car view of a race: car 0 is controlled, the rest by opponent_pool.
 
-    track: "oval", "monza" or "mixed" (default TRACK)."""
+    track: one of tracks.TRACKS, or "mixed" (default TRACK)."""
     observation = observation or OBSERVATION
     base_env = RaceEnv(
         config=race_config(observation, track=track or TRACK),

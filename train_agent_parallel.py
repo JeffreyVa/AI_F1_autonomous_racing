@@ -25,7 +25,7 @@ GAMMA = 0.99  # SB3 default
 
 # Added to snapshot names so runs branching from the same model don't
 # overwrite each other, e.g. "gamma0.995" -> ppo_f1_agent_rays_2007k_gamma0.995.zip.
-RUN_LABEL = "mixed_monza2_lr5e-5"
+RUN_LABEL = "real4_lr5e-5"  # Monza, Silverstone, Shanghai, Spa at real size
 
 # Used when MODEL_PATH does not exist yet (fresh model).
 NEW_MODEL_KWARGS = {

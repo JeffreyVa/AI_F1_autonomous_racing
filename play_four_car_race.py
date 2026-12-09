@@ -8,7 +8,7 @@ time limit (or every car is out). Prints the final classification.
 """
 import numpy as np
 
-from env_config import MODEL_DIR, OBSERVATION, SteeringRateLimit
+from env_config import BEST_MIXED_MODEL, MODEL_DIR, OBSERVATION, SteeringRateLimit
 from observations import wrap_observation
 from race_env import (
     CAR_COLOR_NAMES,
@@ -25,36 +25,62 @@ BEST_SOLO_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_3011k.zip"
 CAUTIOUS_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_1505k.zip"
 AGGRESSIVE_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_3512k_lr1e-4_pen10.zip"
 
-# One entry per car (car 1 is green, then blue, orange, purple):
+LATEST_RACE_MODEL = RACE_MODEL_PATH.with_suffix(".zip")
+
+# Cars per track, one entry per car (car 1 is green, then blue, orange, purple):
 #   (model, top speed in m/s or None for no cap, grid slot: 0 = pole ... 3 = last)
 # Faster cars starting behind slower ones is what makes them meet and race.
-CARS = [
-    (RACE_MODEL_PATH.with_suffix(".zip"), None, 3),
-    (BEST_SOLO_MODEL, 24.0, 0),
-    (CAUTIOUS_MODEL, None, 1),
-    (AGGRESSIVE_MODEL, None, 2),
-]
-RACE_SEED = 3
+# Every car runs the latest race model (trained in traffic, drives both
+# tracks); the speed caps are what tell them apart. Older options:
+# BEST_SOLO_MODEL / CAUTIOUS_MODEL / AGGRESSIVE_MODEL are oval-only (they crash
+# at Monza's first chicane), BEST_MIXED_MODEL drives Monza but tangles in
+# close traffic. Grid slots must match across tracks ("mixed" picks the track
+# during reset).
+CARS_BY_TRACK = {
+    "oval": [
+        (LATEST_RACE_MODEL, None, 3),
+        (LATEST_RACE_MODEL, 24.0, 0),
+        (LATEST_RACE_MODEL, None, 1),
+        (LATEST_RACE_MODEL, None, 2),
+    ],
+    "monza": [
+        (LATEST_RACE_MODEL, None, 3),
+        (LATEST_RACE_MODEL, 24.0, 0),
+        (LATEST_RACE_MODEL, None, 1),
+        (LATEST_RACE_MODEL, 27.0, 2),
+    ],
+}
+RACE_SEED = 1
 # "track" (whole track), "leader" (follow the car in front) or a car index
 # (0 = green); None uses the track's default (race_env.CAMERAS).
 CAMERA = None
 
 
-def main():
-    if len(CARS) != CAR_COUNT:
-        raise ValueError(f"CARS needs {CAR_COUNT} entries, got {len(CARS)}")
+def load_drivers(cars, fallback):
     drivers = []
-    for path, _, _ in CARS:
+    for path, _, _ in cars:
         if not path.exists():
-            print(f"{path.name} not found, using {BEST_SOLO_MODEL.name} instead")
-            path = BEST_SOLO_MODEL
+            print(f"{path.name} not found, using {fallback.name} instead")
+            path = fallback
         drivers.append((path.name, load_policy(path)))
+    return drivers
+
+
+def main():
+    slots = None
+    for track, cars in CARS_BY_TRACK.items():
+        if len(cars) != CAR_COUNT:
+            raise ValueError(f"CARS_BY_TRACK[{track!r}] needs {CAR_COUNT} entries, got {len(cars)}")
+        track_slots = [slot for _, _, slot in cars]
+        if slots is not None and track_slots != slots:
+            raise ValueError("Grid slots must be the same on every track in CARS_BY_TRACK")
+        slots = track_slots
 
     base_env = RaceEnv(
         config=race_config(),
         render_mode="human",
         race_until="all_out",
-        start_slots=[slot for _, _, slot in CARS],
+        start_slots=slots,
         camera=CAMERA,
     )
     env = wrap_observation(base_env, OBSERVATION)
@@ -62,7 +88,10 @@ def main():
 
     try:
         env.reset(seed=RACE_SEED)
-        base_env.speed_caps = [cap for _, cap, _ in CARS]
+        cars = CARS_BY_TRACK.get(base_env.current_track, CARS_BY_TRACK["monza"])
+        fallback = BEST_SOLO_MODEL if base_env.current_track == "oval" else BEST_MIXED_MODEL
+        drivers = load_drivers(cars, fallback)
+        base_env.speed_caps = [cap for _, cap, _ in cars]
         print(
             f"Track: {base_env.current_track}, {base_env.config['duration']} s race, "
             f"camera: {base_env.camera_mode}"

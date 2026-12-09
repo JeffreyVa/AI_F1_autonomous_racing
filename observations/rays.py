@@ -125,9 +125,21 @@ class RayObservation(gym.ObservationWrapper):
     def _track_edges(self):
         road = self.env.unwrapped.road
         if road is not self._edge_cache_road:  # new road after each reset
-            self._edges = track_edge_segments(road.network)
+            starts, ends = track_edge_segments(road.network)
+            # midpoints and half-lengths, to skip segments out of ray range
+            self._edges = (starts, ends, (starts + ends) / 2, np.linalg.norm(ends - starts, axis=1) / 2)
             self._edge_cache_road = road
         return self._edges
+
+    def _edges_in_range(self, position):
+        """Edge segments that could be within max_range of `position`.
+
+        Real-size tracks have thousands of edge segments; only those near the
+        car can be hit, and readings are capped at max_range anyway, so this
+        changes no reading."""
+        starts, ends, mids, half = self._track_edges()
+        near = np.linalg.norm(mids - position, axis=1) <= self.max_range + half
+        return starts[near], ends[near]
 
     def ray_directions(self, heading):
         angles = heading + self.ray_angles
@@ -143,7 +155,7 @@ class RayObservation(gym.ObservationWrapper):
         ego = base_env.vehicle
         directions = self.ray_directions(ego.heading)
 
-        edge_starts, edge_ends = self._track_edges()
+        edge_starts, edge_ends = self._edges_in_range(ego.position)
         wall = ray_segment_distances(ego.position, directions, edge_starts, edge_ends)
 
         car = np.full(len(directions), np.inf)

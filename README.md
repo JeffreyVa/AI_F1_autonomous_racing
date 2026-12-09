@@ -25,7 +25,7 @@ All commands below assume the virtual environment is active (or prefix them with
 | Race a model against fixed opponents (position, wins, overtakes) | `python race_evaluation.py` |
 | Watch a four-car race (each car can use a different model) | `python play_four_car_race.py` |
 | Look at the raw highway-env racetrack | `python explore_env.py` |
-| Use one track instead of a random one each episode | put `F1_TRACK=oval` or `F1_TRACK=monza` in front, e.g. `F1_TRACK=monza python play_four_car_race.py` |
+| Use one track instead of a random one each episode | put `F1_TRACK=oval`, `monza`, `silverstone` or `shanghai` in front, e.g. `F1_TRACK=monza python play_four_car_race.py` |
 
 Each training run does `TOTAL_TIMESTEPS` steps, then saves the model and prints evaluation stats before and after. Run it repeatedly to keep training the same model.
 
@@ -85,7 +85,9 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 
 ## Tracks
 
-Two tracks are available (`tracks.py`). **One model drives both.** By default (`TRACK = "mixed"`), every episode and every race picks a track at random, so training keeps practising both and the model doesn't forget one while learning the other. The chance of each track is `MIXED_TRACK_WEIGHTS` in `tracks.py` (50/50).
+Six tracks are available (`tracks.py`). **One model drives them all.** By default (`TRACK = "mixed"`), every episode and every race picks Monza, Silverstone, Shanghai or Spa at random (1/4 each, `MIXED_TRACK_WEIGHTS` in `tracks.py`), so training keeps practising all four and the model doesn't forget one while learning another. The oval isn't in the mix: next to the real-size tracks it's a toy. It can still be used on its own with `F1_TRACK=oval`.
+
+**Held-out test track.** The Hungaroring is never trained on. Every evaluation still reports it, so it shows whether the model learned to drive in general or just memorised its four tracks.
 
 To use a single track, set `TRACK` in `env_config.py` or override it per run:
 
@@ -96,9 +98,15 @@ F1_TRACK=monza python play_four_car_race.py
 | Track | Lap | Shape |
 |---|---|---|
 | `oval` | ~330 m | highway-env's `racetrack-oval`: two 100 m straights joined by 20 m-radius turns. Everything can be taken flat out. |
-| `monza` | 1.47 km | Monza at 1:4 scale, fitted to the real centreline (TUMFTM racetrack-database): the long main straight, the Rettifilo chicane, the Curva Grande, the Roggia chicane, both Lesmos, the Serraglio, the Ascari chicane and the Parabolica. Every corner turns its real angle; no radius is below 16 m (11 m on the inside lane), so the chicanes, Lesmos and Ascari need braking. |
+| `monza` | 5.75 km | Monza at real size (1:1), fitted to the real centreline (TUMFTM racetrack-database): the 1 km main straight, the Rettifilo chicane, the Curva Grande, the Roggia chicane, both Lesmos, the Serraglio, the Ascari chicane and the Parabolica, with their real names in `tracks.py`. |
+| `silverstone` | 5.91 km | Silverstone at real size, fitted the same way: fast sweeping corners plus slow infield hairpins. |
+| `shanghai` | 5.45 km | Shanghai at real size, fitted the same way, including the full tightening turn 1-2 "snail", the 1.2 km back straight and the hairpin at its end. |
+| `spa` | 7.02 km | Spa-Francorchamps at real size, fitted the same way: La Source hairpin, Eau Rouge/Raidillon, the Kemmel straight, Les Combes, Pouhon, Blanchimont and the Bus Stop chicane (no elevation). |
+| `hungaroring` | 4.38 km | **Held out (never trained on).** The Hungaroring at real size, fitted the same way: slow, twisty and almost no long straights. |
 
 All tracks have 3 lanes, 5 m wide, so models carry over between them.
+
+**Real size.** The sim car is 5 x 2 m and the track 15 m wide, about an F1 car and a real track (12-14 m), so the real tracks aren't scaled. Every piece turns its real angle and has its real length; corners whose radius changes are split into parts with their own radii, and slightly curved "straights" are gentle arcs. Two straights per track are solved so the lap closes (they move by under 30 m). No radius is below 16 m (11 m on the inside lane). `results/figures/<track>_layout_fit.png` overlays each layout on the real centreline. Top speed is still 40 m/s (144 km/h), so it's a road car's pace on a real circuit: fast corners can be taken flat out, and braking matters at the chicanes and hairpins.
 
 There is one model file for every track: `ppo_f1_agent_rays.zip` (solo) and `ppo_f1_agent_rays_race.zip` (race). `TRACK` only changes where it trains or is watched.
 
@@ -116,8 +124,8 @@ There is one model file for every track: `ppo_f1_agent_rays.zip` (solo) and `ppo
 | Value | Default | Meaning |
 |---|---|---|
 | `OBSERVATION` | `"rays"` | Which observation to use (see above). |
-| `TRACK` | `"mixed"` | Where to train/watch: `"mixed"` (random track each episode), `"oval"` or `"monza"` (see Tracks). Override with `F1_TRACK=...`. |
-| `EVALUATION_TRACKS` | `("oval", "monza")` | Tracks every evaluation reports on, one result per track. |
+| `TRACK` | `"mixed"` | Where to train/watch: `"mixed"` (random track each episode, weighted by `MIXED_TRACK_WEIGHTS` in `tracks.py`), or one of `"oval"`, `"monza"`, `"silverstone"`, `"shanghai"`, `"spa"`, `"hungaroring"` (see Tracks). Override with `F1_TRACK=...`. |
+| `EVALUATION_TRACKS` | `("monza", "silverstone", "shanghai", "spa", "hungaroring")` | Tracks every evaluation reports on, one result per track. |
 | `ENV_CONFIG["other_vehicles"]` | `3` | Number of traffic cars in single-agent training. |
 | `MODEL_PATH` | `models/ppo_f1_agent_<observation>` | Model to load or create, and where it's saved. Change the name to start a separate experiment without overwriting. |
 | `SteeringRateLimit(max_change_per_step)` | `0.6` | How fast steering can change per decision. |
@@ -153,7 +161,7 @@ There is one model file for every track: `ppo_f1_agent_rays.zip` (solo) and `ppo
 | Value | File | Default | Meaning |
 |---|---|---|---|
 | `RACE_LANES`, `TRACK_LENGTH` | `race_env.py` | `3`, `100` | Lanes, and the oval's straight length. Same as single-car training, so solo models carry over. |
-| `RACE_DURATIONS` | `tracks.py` | oval `120` s, Monza `200` s | Race length per track (5 decisions a second): about 8 oval laps or 3.5 Monza laps. |
+| `RACE_DURATIONS` | `tracks.py` | oval `120` s, real tracks `400` s (Spa `480` s, Hungaroring `320` s) | Race length per track (5 decisions a second): about 8 oval laps or 2 laps of a real track. |
 | `START_GRID` | `race_env.py` | 4 slots, 12 m apart, over 2 lanes | `(lane, position)` of each grid slot, pole first. With tighter spacing, the solo models swerve around the cars ahead and run off the track. |
 | `START_SPEED` | `race_env.py` | `0` | Speed at the start in m/s (0 = standing start). |
 | `SCREEN_SIZE` | `race_env.py` | `(1000, 620)` | Window size when watching. |

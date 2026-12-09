@@ -142,3 +142,32 @@ class GridObservationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RayRangeCullingTests(unittest.TestCase):
+    def test_skipping_far_edges_changes_no_reading(self):
+        from observations.rays import track_edge_segments
+
+        for track in ("monza", "shanghai"):
+            with self.subTest(track=track):
+                env = make_env(observation="rays", track=track)
+                try:
+                    env.reset(seed=0)
+                    rays = env.env  # RayObservation under the steering limiter
+                    while not isinstance(rays, RayObservation):
+                        rays = rays.env
+                    network = env.unwrapped.road.network
+                    all_starts, all_ends = track_edge_segments(network)
+                    rng = np.random.default_rng(0)
+                    lanes = [lane for to_nodes in network.graph.values() for ls in to_nodes.values() for lane in ls]
+                    for _ in range(25):
+                        lane = lanes[rng.integers(len(lanes))]
+                        position = lane.position(rng.uniform(0, lane.length), rng.uniform(-2, 2))
+                        directions = rays.ray_directions(rng.uniform(-np.pi, np.pi))
+                        full = np.minimum(ray_segment_distances(position, directions, all_starts, all_ends), MAX_RANGE)
+                        near = np.minimum(
+                            ray_segment_distances(position, directions, *rays._edges_in_range(position)), MAX_RANGE
+                        )
+                        np.testing.assert_allclose(near, full)
+                finally:
+                    env.close()

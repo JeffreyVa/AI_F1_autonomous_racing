@@ -21,11 +21,12 @@ if ENV_ID not in gym.registry:
 # Can be overridden per run:  F1_OBSERVATION=relative python train_agent_parallel.py
 OBSERVATION = os.environ.get("F1_OBSERVATION", "rays")
 # Which track: "mixed" (a random track every episode, so one model learns
-# them all), "oval" or "monza" (see tracks.py). Per run:
+# them all), or one of "oval", "monza", "silverstone", "shanghai", "spa", "hungaroring" (see tracks.py). Per run:
 #   F1_TRACK=monza python play_four_car_race.py
 TRACK = os.environ.get("F1_TRACK", "mixed")
 # Tracks every evaluation reports on, one result (and log row) per track.
-EVALUATION_TRACKS = ("oval", "monza")
+# The 4 tracks "mixed" trains on, plus the held-out Hungaroring (never trained on).
+EVALUATION_TRACKS = ("monza", "silverstone", "shanghai", "spa", "hungaroring")
 
 ENV_CONFIG = {
     "action": {
@@ -46,6 +47,9 @@ MODEL_DIR = Path(__file__).resolve().parent / "models"
 MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}"
 # Best model on the oval (fixed race-evaluation opponent there).
 BEST_OVAL_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_3011k.zip"
+# Best model that drives both tracks (trained on "mixed"); starts the race
+# model and is the fixed race-evaluation opponent on Monza.
+BEST_MIXED_MODEL = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_4528k_mixed_monza2_lr5e-5.zip"
 FINETUNED_MODEL_PATH = MODEL_PATH
 
 
@@ -81,7 +85,7 @@ class SteeringRateLimit(gym.ActionWrapper):
 
 
 def make_env(render_mode=None, observation=None, track=None):
-    """Single-car env. track: "oval", "monza" or "mixed" (default TRACK)."""
+    """Single-car env. track: one of tracks.TRACKS, or "mixed" (default TRACK)."""
     observation = observation or OBSERVATION
     env_kwargs = {}
     if render_mode is not None:

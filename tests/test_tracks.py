@@ -9,9 +9,12 @@ from observations.rays import track_edge_segments
 from race_env import CAR_COUNT, START_GRID, RaceEnv, race_config
 from tracks import (
     LANE_WIDTH,
+    LAYOUTS,
+    MIXED_TRACK_WEIGHTS,
     MONZA_LAYOUT,
     RACE_DURATIONS,
     build_network,
+    build_road_network,
     lap_length,
     monza_network,
     solve_closing_lengths,
@@ -46,8 +49,8 @@ class MonzaLayoutTests(unittest.TestCase):
                     _, lateral = right.local_coordinates(left.position(s * right.length / left.length, 0.0))
                     self.assertAlmostEqual(abs(lateral), LANE_WIDTH, delta=0.5)
 
-    def test_lap_is_about_1_5_km_and_starts_on_a_long_straight(self):
-        self.assertAlmostEqual(lap_length(self.network), 1470.0, delta=30.0)
+    def test_lap_is_real_length_and_starts_on_a_long_straight(self):
+        self.assertAlmostEqual(lap_length(self.network), 5790.0, delta=100.0)  # real lap 5.79 km
         start = self.network.get_lane(("a", "b", 0))
         self.assertGreater(start.length, max(longitudinal for _, longitudinal in START_GRID) + 20)
 
@@ -55,7 +58,7 @@ class MonzaLayoutTests(unittest.TestCase):
         lengths = solve_closing_lengths()
         self.assertTrue(all(length > 0 for length in lengths.values()))
         broken = tuple(
-            (name, kind, (16.0, 90.0) if name == "Rettifilo 1" else params)
+            (name, kind, (16.0, 90.0) if name == "Rettifilo 1 b" else params)
             for name, kind, params in MONZA_LAYOUT
         )
         with self.assertRaises(ValueError):
@@ -82,7 +85,7 @@ class MonzaEnvTests(unittest.TestCase):
         try:
             obs, _ = env.reset(seed=0)
             self.assertTrue(env.observation_space.contains(obs))
-            self.assertAlmostEqual(lap_length(env.unwrapped.road.network), 1470.0, delta=30.0)
+            self.assertAlmostEqual(lap_length(env.unwrapped.road.network), 5790.0, delta=100.0)
             self.assertTrue(env.unwrapped.vehicle.on_road)
         finally:
             env.close()
@@ -131,14 +134,14 @@ class MonzaEnvTests(unittest.TestCase):
         finally:
             env.close()
 
-    def test_mixed_track_picks_both_tracks_and_sets_race_length(self):
+    def test_mixed_track_picks_the_mixed_tracks_and_sets_race_length(self):
         env = RaceEnv(config=race_config(track="mixed"))
         try:
             seen = {}
-            for seed in range(20):
+            for seed in range(40):
                 env.reset(seed=seed)
                 seen[env.current_track] = env.config["duration"]
-            self.assertEqual(seen, {name: RACE_DURATIONS[name] for name in ("oval", "monza")})
+            self.assertEqual(seen, {name: RACE_DURATIONS[name] for name in MIXED_TRACK_WEIGHTS})
             env.reset(seed=3)
             first = env.current_track
             env.reset(seed=3)
@@ -159,3 +162,56 @@ class MonzaEnvTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AllLayoutTests(unittest.TestCase):
+    """Checks every fitted track (LAYOUTS), not just Monza."""
+
+    def test_lanes_connect_and_the_lap_starts_on_a_long_straight(self):
+        for track in LAYOUTS:
+            with self.subTest(track=track):
+                network = build_road_network(track, 3)
+                for to_nodes in network.graph.values():
+                    for end_node, lanes in to_nodes.items():
+                        (next_lanes,) = network.graph[end_node].values()
+                        for lane, next_lane in zip(lanes, next_lanes, strict=True):
+                            gap = np.linalg.norm(lane.position(lane.length, 0.0) - next_lane.position(0.0, 0.0))
+                            self.assertLessEqual(gap, 1.0 + 1e-6)
+                start = network.get_lane(("a", "b", 0))
+                self.assertGreater(start.length, max(longitudinal for _, longitudinal in START_GRID) + 20)
+                self.assertTrue(all(length > 0 for length in solve_closing_lengths(*LAYOUTS[track]).values()))
+
+    def test_track_never_overlaps_itself(self):
+        # Middle-lane points more than 60 m apart along the lap must be more
+        # than a track width (3 lanes) apart in space, or lanes would overlap.
+        for track in LAYOUTS:
+            with self.subTest(track=track):
+                network = build_road_network(track, 3)
+                points, distance, travelled = [], [], 0.0
+                for to_nodes in network.graph.values():
+                    for lanes in to_nodes.values():
+                        middle = lanes[1]
+                        for s in np.arange(0.0, middle.length, 3.0):
+                            points.append(middle.position(s, 0.0))
+                            distance.append(travelled + s)
+                        travelled += middle.length
+                points, distance = np.array(points), np.array(distance)
+                apart = np.abs(distance[:, None] - distance[None, :])
+                apart = np.minimum(apart, travelled - apart)
+                gaps = np.linalg.norm(points[:, None] - points[None, :], axis=2)[apart > 60.0]
+                self.assertGreater(gaps.min(), 3 * LANE_WIDTH)
+
+    def test_single_car_env_builds_every_track(self):
+        for track in ("silverstone", "shanghai", "spa", "hungaroring"):
+            with self.subTest(track=track):
+                env = wrap_observation(
+                    CollisionConsistentRacetrackEnvOval(config=build_env_config(track=track)),
+                    OBSERVATION,
+                )
+                try:
+                    obs, _ = env.reset(seed=0)
+                    self.assertTrue(env.observation_space.contains(obs))
+                    self.assertEqual(env.unwrapped.current_track, track)
+                    self.assertTrue(env.unwrapped.vehicle.on_road)
+                finally:
+                    env.close()

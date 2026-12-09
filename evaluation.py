@@ -23,6 +23,7 @@ SETTING_FIELDS = [
     "gamma",
     "crash_penalty",
     "off_track_penalty",
+    "overtake_reward",  # race training only
     "run_label",
 ]
 RESULT_FIELDS = [

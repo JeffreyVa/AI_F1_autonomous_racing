@@ -11,24 +11,27 @@ from statistics import fmean
 
 import numpy as np
 
-from env_config import BEST_OVAL_MODEL, EVALUATION_TRACKS, MODEL_DIR, OBSERVATION
+from env_config import BEST_MIXED_MODEL, BEST_OVAL_MODEL, EVALUATION_TRACKS, MODEL_DIR, OBSERVATION
 from evaluation import NOISY_EVALUATION_SEED, append_to_log
 from race_env import CAR_COUNT, make_race_env
 
 
 RACE_SEEDS = range(2000, 2040)  # 40 races; the seed also picks the start slot
 # Fixed opponents per track. The oval model can't get round Monza (no
-# braking), so Monza needs its own: once the model laps Monza reliably,
-# copy that snapshot to ppo_f1_agent_<observation>_best_monza.zip.
+# braking), so Monza uses the best mixed-track model. The oval keeps 3011k
+# so oval results stay comparable with the earlier race runs.
 EVALUATION_OPPONENTS = {
     "oval": [BEST_OVAL_MODEL],
-    "monza": [MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_best_monza.zip"],
+    "monza": [BEST_MIXED_MODEL],
 }
 # Opponent top speeds (m/s), drawn per race from the seed, so every model
 # meets the same field. Keep in step with train_race.py.
 EVALUATION_SPEED_CAPS = (23.0, 27.0)
 EVALUATION_UNCAPPED_SHARE = 0.25
-RACE_MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_race"  # one race model, every track
+# One race model, every track. "_race_mixed" starts from BEST_MIXED_MODEL;
+# the older oval-only race model is ppo_f1_agent_<observation>_race.zip
+# (= ..._race_4014k.zip).
+RACE_MODEL_PATH = MODEL_DIR / f"ppo_f1_agent_{OBSERVATION}_race_mixed"
 RACE_LOG_PATH = Path(__file__).resolve().parent / "results" / "race_log.csv"
 RACE_RESULT_FIELDS = [
     "crash_rate",
@@ -87,6 +90,9 @@ def race_tracks():
     """Evaluation tracks whose fixed opponents exist; prints the ones skipped."""
     ready = []
     for track in EVALUATION_TRACKS:
+        if track not in EVALUATION_OPPONENTS:
+            print(f"Skipping {track} race evaluation: no fixed opponent set for it")
+            continue
         missing = [path.name for path in EVALUATION_OPPONENTS[track] if not path.exists()]
         if missing:
             print(f"Skipping {track} race evaluation: no {', '.join(missing)} yet")
