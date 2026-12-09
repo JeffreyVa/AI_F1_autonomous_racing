@@ -20,7 +20,10 @@ from highway_env import utils
 from highway_env.road.lane import StraightLane
 
 
-MAX_RANGE = 60.0  # metres a ray can see
+# Metres a ray can see. Braking from top speed (40 m/s) for a hairpin at
+# 5 m/s^2 takes ~120 m; at 60 m the car saw slow corners too late on the
+# long real-size straights. 150 m is ~4 s of warning at top speed.
+MAX_RANGE = 150.0
 CLOSING_SPEED_RANGE = 20.0  # m/s
 EGO_SPEED_RANGE = 40.0  # m/s (highway-env's Vehicle.MAX_SPEED)
 EDGE_SAMPLE_SPACING = 1.0  # metres between points on the track-edge polyline

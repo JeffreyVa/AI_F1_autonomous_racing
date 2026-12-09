@@ -30,7 +30,7 @@ All commands below assume the virtual environment is active (or prefix them with
 Each training run does `TOTAL_TIMESTEPS` steps, then saves the model and prints evaluation stats before and after. Run it repeatedly to keep training the same model.
 
 ### Training log
-After each run, the new snapshot is evaluated twice, without noise (the car's best guess) and with noise (the random action noise used in training). Both results are appended to `results/training_log.csv`, one row per track (the `track` column), along with the run's learning rate, gamma, penalties and `RUN_LABEL`. Columns starting `det_` are without noise; `noisy_` are with noise. The file isn't gitignored, so it can be committed and used for plots in the report.
+After each run, the new snapshot is evaluated twice, without noise (the car's best guess) and with noise (the random action noise used in training). Both results are appended to `results/training_log.csv`, one row per track (the `track` column), along with the run's learning rate, gamma, penalties, its label and `started_from` (the snapshot the run continued from, so every model's history can be traced from the log). Columns starting `det_` are without noise; `noisy_` are with noise. The file isn't gitignored, so it can be committed and used for plots in the report.
 
 Older snapshots can be added with `python evaluation.py --log <model files>`. Their settings columns are left blank, since the model files don't record them. Each model takes a few minutes to evaluate.
 
@@ -135,18 +135,18 @@ There is one model file for every track: `ppo_f1_agent_rays.zip` (solo) and `ppo
 |---|---|---|
 | `TOTAL_TIMESTEPS` | `500_000` | Steps per run. A fresh model probably needs a few million in total. |
 | `N_ENVS` | `8` | Parallel simulator processes. |
-| `CRASH_PENALTY` | `10.0` | Penalty for hitting another car. A crash also ends the episode, which is usually the bigger cost. Good knob for risk-vs-reward experiments (e.g. 10 / 50 / 100). |
-| `OFF_TRACK_PENALTY` | `10.0` | Penalty for leaving the track (also ends the episode). |
+| `CRASH_PENALTY` | `100.0` | Penalty for hitting another car. A crash also ends the episode, which is usually the bigger cost. Good knob for risk-vs-reward experiments (e.g. 10 / 50 / 100). |
+| `OFF_TRACK_PENALTY` | `100.0` | Penalty for leaving the track (also ends the episode). Both were 10; raised to 100 when the car kept arriving too fast at the real-size chicanes and hairpins. |
 | `PROGRESS_WEIGHT` | `1.0` | Reward per metre driven forward. |
 | `GAMMA` | `0.99` | Discount factor: how far ahead the car plans (about `1 / (1 - GAMMA)` steps; 0.99 = 100 steps = 20 s, 0.995 = 40 s). Higher means a crash costs more of the future, so it's the main risk-vs-reward knob. Changing the penalties barely matters by comparison. |
-| `RUN_LABEL` | `""` | Added to the snapshot name (`..._2007k_gamma0.995.zip`), so runs that branch from the same model don't overwrite each other. Use `""` for no label. |
+| (run label) | built from the settings | Added to the snapshot name, e.g. `ppo_f1_agent_rays_5544k_r150_p100_lr5e-5.zip`: ray range (`r`), off-track/crash penalty (`p`, or `c.._o..` if they differ), learning rate (`lr`), then gamma (`g`) only if not 0.99 and the track only if not `mixed`. Built by `run_label()` so it always describes the whole setup; nothing to edit by hand. Older snapshots use the earlier hand-typed labels. |
 | `NEW_MODEL_KWARGS` | lr `3e-4`, `ent_coef` `0.005` | PPO settings for a brand-new model. `ent_coef` keeps the car exploring; with 0 the steering noise collapses and it stops trying new moves. |
 | `FINETUNE_OVERRIDES` | lr `1e-4`, `gamma` `GAMMA` | Settings used when continuing an existing model. Use `3e-4` while the model is still young; `1e-5` barely changes it. |
 
 ### Observation details
 | Value | File | Default | Meaning |
 |---|---|---|---|
-| `MAX_RANGE` | `observations/rays.py` | `60` m | How far rays see. |
+| `MAX_RANGE` | `observations/rays.py` | `150` m | How far rays see. Was 60 m: at top speed (40 m/s) that's 1.6 s of warning, too little to brake from the long real-size straights into a hairpin (~120 m). 150 m is ~4 s. |
 | `DEFAULT_RAY_ANGLES_DEG` | `observations/rays.py` | 21 rays across ±60° + 11 behind/sides | Ray directions (0° = straight ahead, positive = left). More forward rays leave smaller gaps at long range. |
 | `CLOSING_SPEED_RANGE` | `observations/rays.py` | `20` m/s | Scale for closing speed. |
 | `X_RANGE`, `Y_RANGE` | `observations/relative.py` | `50` m, `10` m | Scale for car positions ahead / sideways. Note: in tight turns a car ahead in the same lane can appear more than 10 m sideways and gets clipped. |

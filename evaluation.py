@@ -25,6 +25,7 @@ SETTING_FIELDS = [
     "off_track_penalty",
     "overtake_reward",  # race training only
     "run_label",
+    "started_from",  # snapshot the run continued from
 ]
 RESULT_FIELDS = [
     "crash_rate",
