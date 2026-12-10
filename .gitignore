@@ -1,0 +1,17 @@
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Training outputs (large files)
+models/
+logs/
+runs/
+videos/
+*.zip
+
+# Editor / OS files
+.vscode/
+.DS_Store
