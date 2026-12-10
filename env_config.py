@@ -84,8 +84,10 @@ class SteeringRateLimit(gym.ActionWrapper):
         return limited_action
 
 
-def make_env(render_mode=None, observation=None, track=None):
-    """Single-car env. track: one of tracks.TRACKS, or "mixed" (default TRACK)."""
+def make_env(render_mode=None, observation=None, track=None, random_start=False):
+    """Single-car env. track: one of tracks.TRACKS, or "mixed" (default TRACK).
+    random_start: start anywhere around the lap instead of on the grid
+    (training only; evaluation always uses the grid)."""
     observation = observation or OBSERVATION
     env_kwargs = {}
     if render_mode is not None:
@@ -93,7 +95,7 @@ def make_env(render_mode=None, observation=None, track=None):
 
     env = gym.make(
         ENV_ID,
-        config=build_env_config(observation, track=track or TRACK),
+        config=build_env_config(observation, track=track or TRACK, random_start=random_start),
         **env_kwargs,
     )
     env = wrap_observation(env, observation)

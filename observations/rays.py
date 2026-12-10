@@ -11,7 +11,12 @@ Policy input (dict):
           distances are divided by MAX_RANGE (1.0 = nothing within range);
           closing speed is divided by CLOSING_SPEED_RANGE, positive means
           the car hit by that ray is getting closer, 0 if no car.
-  "ego":  [forward_speed, lateral_speed] in the car's frame, / EGO_SPEED_RANGE.
+  "ego":  [forward_speed / EGO_SPEED_RANGE, steering / STEERING_RANGE].
+          steering is the front-wheel angle (positive = right, like the
+          steering action), so the car knows where its wheels point.
+          (Until Dec 2026 the second value was lateral speed computed from
+          highway-env's Vehicle.velocity, which ignores slip and so points
+          along the heading: that input was always 0.)
 """
 import gymnasium as gym
 import numpy as np
@@ -26,6 +31,8 @@ from highway_env.road.lane import StraightLane
 MAX_RANGE = 150.0
 CLOSING_SPEED_RANGE = 20.0  # m/s
 EGO_SPEED_RANGE = 40.0  # m/s (highway-env's Vehicle.MAX_SPEED)
+STEERING_RANGE = np.pi / 4  # rad (highway-env's ContinuousAction.STEERING_RANGE)
+EGO_STEERING_INDEX = 1  # position of the steering angle in "ego"
 EDGE_SAMPLE_SPACING = 1.0  # metres between points on the track-edge polyline
 
 # Denser forward: 21 rays from -60 to +60 deg (6 deg apart), plus 11 rays
@@ -102,6 +109,8 @@ def track_edge_segments(network, spacing=EDGE_SAMPLE_SPACING):
 
 
 class RayObservation(gym.ObservationWrapper):
+    closing_speed_range = CLOSING_SPEED_RANGE  # m/s that reads as 1.0
+
     def __init__(
         self,
         env,
@@ -198,16 +207,14 @@ class RayObservation(gym.ObservationWrapper):
             [
                 wall / self.max_range,
                 car / self.max_range,
-                closing / CLOSING_SPEED_RANGE,
+                closing / self.closing_speed_range,
             ],
             axis=1,
         )
-        cos_h, sin_h = np.cos(ego.heading), np.sin(ego.heading)
-        forward = ego.velocity @ np.array([cos_h, sin_h])
-        lateral = ego.velocity @ np.array([-sin_h, cos_h])
+        steering = ego.action.get("steering", 0.0) if isinstance(ego.action, dict) else 0.0
         return {
             "rays": np.clip(rays, -1.0, 1.0).astype(np.float32),
             "ego": np.clip(
-                np.array([forward, lateral]) / EGO_SPEED_RANGE, -1.0, 1.0
+                np.array([ego.speed / EGO_SPEED_RANGE, steering / STEERING_RANGE]), -1.0, 1.0
             ).astype(np.float32),
         }

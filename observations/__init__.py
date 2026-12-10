@@ -8,12 +8,15 @@ To add a mode, write a module like rays.py and register it in OBSERVATIONS.
 """
 from copy import deepcopy
 
-from observations import grid, rays, relative
+from observations import grid, rays, relative, sliced_rays
 
 
 OBSERVATIONS = {
     "relative": (relative.BASE_OBSERVATION_CONFIG, relative.RoadTrafficObservation),
     "rays": (rays.BASE_OBSERVATION_CONFIG, rays.RayObservation),
+    # Rays, but each ray sees cars anywhere in its slice (no gaps between
+    # rays) and closing speed reads up to 40 m/s. See sliced_rays.py.
+    "sliced_rays": (sliced_rays.BASE_OBSERVATION_CONFIG, sliced_rays.SlicedRayObservation),
     # Original observation, only for the old ppo_f1_agent_road_traffic_* models.
     "grid": (grid.BASE_OBSERVATION_CONFIG, grid.GridTrafficObservation),
 }

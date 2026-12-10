@@ -171,3 +171,41 @@ class RayRangeCullingTests(unittest.TestCase):
                         np.testing.assert_allclose(near, full)
                 finally:
                     env.close()
+
+
+class EgoSteeringInputTests(unittest.TestCase):
+    def test_steering_input_follows_the_wheels(self):
+        env = make_env(observation="rays", track="monza")
+        try:
+            obs, _ = env.reset(seed=0)
+            self.assertAlmostEqual(float(obs["ego"][1]), 0.0, places=3)
+            for steer, check in ((1.0, lambda v: v > 0.5), (-1.0, lambda v: v < -0.5), (0.0, lambda v: abs(v) < 1e-3)):
+                for _ in range(3):  # steering changes at most 0.6 per step
+                    obs, *_ = env.step(np.array([0.0, steer], dtype=np.float32))
+                self.assertTrue(check(float(obs["ego"][1])), (steer, obs["ego"]))
+        finally:
+            env.close()
+
+    def test_ignoring_the_steering_input_leaves_actions_and_values_unchanged(self):
+        import torch
+        from stable_baselines3 import PPO
+        from train_agent_parallel import ignore_steering_input
+
+        env = make_env(observation="rays", track="monza")
+        try:
+            model = PPO("MultiInputPolicy", env, device="cpu", seed=0)
+            ignore_steering_input(model)
+            obs, _ = env.reset(seed=0)
+            with_zero = {k: np.repeat(v[None], 4, axis=0) for k, v in obs.items()}
+            with_zero["ego"][:, 1] = 0.0
+            with_steer = {k: v.copy() for k, v in with_zero.items()}
+            with_steer["ego"][:, 1] = [-1.0, -0.3, 0.4, 1.0]
+            for batch in (with_zero, with_steer):
+                tensors, _ = model.policy.obs_to_tensor(batch)
+                with torch.no_grad():
+                    batch["out"] = (model.policy.get_distribution(tensors).distribution.mean.numpy(),
+                                    model.policy.predict_values(tensors).numpy())
+            np.testing.assert_allclose(with_zero["out"][0], with_steer["out"][0], atol=1e-6)
+            np.testing.assert_allclose(with_zero["out"][1], with_steer["out"][1], atol=1e-6)
+        finally:
+            env.close()

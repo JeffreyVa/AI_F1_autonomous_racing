@@ -53,7 +53,14 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
     name, every track works.
     config["camera"] when watching: "follow" (highway-env's camera that
     follows the car) or "track" (fixed, zoomed out to show the whole track).
+    config["random_start"]: False (default) starts the car on the grid, 20-50 m
+    into the first piece at 10 m/s. True starts it anywhere around the lap
+    (every metre equally likely) at RANDOM_START_SPEED, so training practises
+    every corner from many speeds instead of always meeting them in lap order.
+    Evaluation keeps the grid start so results stay comparable.
     """
+
+    RANDOM_START_SPEED = (10.0, 25.0)  # m/s, uniform
 
     TRACK_VIEW_MARGIN = 0.92  # share of the window the whole track fills
 
@@ -62,6 +69,7 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
         config = super().default_config()
         config["track"] = "oval"
         config["camera"] = "follow"
+        config["random_start"] = False
         return config
 
     @property
@@ -131,16 +139,22 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
         lane_index = None
 
         for index in range(self.config["controlled_vehicles"]):
-            lane_index = (
-                ("a", "b", rng.integers(no_lanes))
-                if index == 0
-                else self.road.network.random_lane_index(rng)
-            )
+            speed = None  # lane speed limit (10 m/s)
+            if index == 0 and self.config["random_start"]:
+                edge, longitudinal = self._random_lap_position()
+                lane_index = (*edge, rng.integers(no_lanes))
+                speed = rng.uniform(*self.RANDOM_START_SPEED)
+            elif index == 0:
+                lane_index = ("a", "b", rng.integers(no_lanes))
+                longitudinal = rng.uniform(20.0, 50.0)
+            else:
+                lane_index = self.road.network.random_lane_index(rng)
+                longitudinal = rng.uniform(20.0, 50.0)
             vehicle = self.action_type.vehicle_class.make_on_lane(
                 self.road,
                 lane_index,
-                speed=None,
-                longitudinal=rng.uniform(20.0, 50.0),
+                speed=speed,
+                longitudinal=longitudinal,
             )
             self.controlled_vehicles.append(vehicle)
             self.road.vehicles.append(vehicle)
@@ -153,13 +167,18 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
         if lane_index is None:
             raise ValueError("At least one controlled vehicle is required")
 
-        front_lane_index = ("b", "c", lane_index[-1])
-        for _ in range(100):
-            longitudinal = rng.uniform(
-                low=0.0,
-                high=self.road.network.get_lane(front_lane_index).length,
-            )
-            if self._spawn_spaced_opponent(front_lane_index, longitudinal):
+        # One opponent always starts on the piece ahead of the car (or the
+        # next one with room, if that piece is too short to keep 20 m clear).
+        ego_lane = self.controlled_vehicles[0].lane_index
+        edge = ego_lane[:2]
+        for _ in range(5):
+            edge = self._next_edge(edge)
+            front_lane_index = (*edge, ego_lane[-1])
+            length = self.road.network.get_lane(front_lane_index).length
+            if any(
+                self._spawn_spaced_opponent(front_lane_index, rng.uniform(0.0, length))
+                for _ in range(100)
+            ):
                 break
         else:
             raise RuntimeError("Could not place the front opponent with safe spacing")
@@ -177,6 +196,21 @@ class CollisionConsistentRacetrackEnvOval(ConnectedLaneRacetrackEnvOval):
                 raise RuntimeError(
                     f"Could not place {opponent_count} opponents with safe spacing"
                 )
+
+    def _next_edge(self, edge):
+        """The track piece after edge, e.g. ("a", "b") -> ("b", "c")."""
+        _, end = edge
+        return end, next(iter(self.road.network.graph[end]))
+
+    def _random_lap_position(self):
+        """A uniformly random point along the lap: (edge, metres into it)."""
+        graph = self.road.network.graph
+        edges = [(start, end) for start in graph for end in graph[start]]
+        lengths = np.array([graph[start][end][0].length for start, end in edges])
+        distance = self.np_random.uniform(0.0, lengths.sum())
+        index = int(np.searchsorted(np.cumsum(lengths), distance, side="right"))
+        index = min(index, len(edges) - 1)
+        return edges[index], distance - (lengths[:index].sum())
 
     def _spawn_spaced_opponent(
         self, lane_index: tuple[str, str, int], longitudinal: float

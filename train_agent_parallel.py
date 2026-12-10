@@ -18,15 +18,17 @@ TOTAL_TIMESTEPS = 500_000  # per run; runs continue from the saved model
 
 # Reward (see TrackReward in train_agent.py)
 PROGRESS_WEIGHT = 1.0  # reward per metre driven along the track
-# Were 10. Raised to 100 so overshooting a corner (or hitting traffic) costs
-# a lot right when it happens, not only through the lost future progress.
-OFF_TRACK_PENALTY = 100.0
-CRASH_PENALTY = 100.0
+# 100 was tried for two runs (r150_p100): the car got faster and worse, so
+# back to 10 while testing the steering input on its own.
+OFF_TRACK_PENALTY = 10.0
+CRASH_PENALTY = 10.0
 
 # Discount factor: how far ahead the car "looks" (about 1 / (1 - GAMMA)
 # steps). 0.99 ~ 100 steps (20 s), 0.995 ~ 200 steps (40 s). Higher makes
 # a crash cost more of the future, so the car should take fewer risks.
-GAMMA = 0.99  # SB3 default
+# 0.995 since the sliced_rays 6560k run: at 0.99 going off only cost ~20 s
+# of future driving, so each run traded a little reliability for speed.
+GAMMA = 0.995
 
 
 # Used when MODEL_PATH does not exist yet (fresh model).
@@ -39,18 +41,25 @@ NEW_MODEL_KWARGS = {
 }
 # Overrides applied when continuing an existing model.
 FINETUNE_OVERRIDES = {
-    # Was 1e-4 for one run after the ray range went 60 -> 150 m (every ray
-    # reading changed scale); 5e-5 again now that the model has re-adapted.
-    "learning_rate": 5e-5,
+    # 3e-5 for polishing: at 5e-5 sliced_rays runs stopped improving steadily
+    # and swung up and down (7068k -> 7576k got worse with no speed creep).
+    "learning_rate": 3e-5,
     "n_steps": 1024,
     "batch_size": 64,
     "gamma": GAMMA,
 }
 
 
+# Start training episodes anywhere around the lap instead of on the grid, so
+# every corner (the Rettifilo especially) gets practised from many speeds and
+# an early off doesn't stop the rest of the lap being trained. Evaluation
+# always starts on the grid, so results stay comparable with earlier runs.
+RANDOM_START = True
+
+
 def make_training_env():
     return TrackReward(
-        make_env(),
+        make_env(random_start=RANDOM_START),
         w1=PROGRESS_WEIGHT,
         w3=OFF_TRACK_PENALTY,
         collision_penalty=CRASH_PENALTY,
@@ -66,19 +75,25 @@ def _short(number):
 
 
 def run_label(learning_rate, gamma=GAMMA, crash_penalty=CRASH_PENALTY,
-              off_track_penalty=OFF_TRACK_PENALTY, track=TRACK, max_range=MAX_RANGE):
+              off_track_penalty=OFF_TRACK_PENALTY, track=TRACK, max_range=MAX_RANGE,
+              throttle_noise=None, random_start=RANDOM_START):
     """Snapshot label built from the run's actual settings, always in the same
     order, so names describe the whole setup, e.g. "r150_p100_lr5e-5":
     r = ray range (m), p = off-track and crash penalty (c.._o.. if they
-    differ), lr = learning rate, g = gamma (only if not 0.99), then the track
-    (only if not "mixed")."""
+    differ), lr = learning rate, n = throttle training noise at the start of
+    the run (if given), g = gamma (only if not 0.99), rs = random start
+    positions in training (if on), then the track (only if not "mixed")."""
     if crash_penalty == off_track_penalty:
         penalty = f"p{_short(off_track_penalty)}"
     else:
         penalty = f"c{_short(crash_penalty)}_o{_short(off_track_penalty)}"
     parts = [f"r{_short(max_range)}", penalty, f"lr{_short(learning_rate)}"]
+    if throttle_noise is not None:
+        parts.append(f"n{_short(round(throttle_noise, 2))}")
     if gamma != 0.99:
         parts.append(f"g{_short(gamma)}")
+    if random_start:
+        parts.append("rs")
     if track != "mixed":
         parts.append(track)
     return "_".join(parts)
@@ -105,6 +120,71 @@ def find_source_snapshot(model_path=MODEL_PATH):
         if snapshot.stat().st_size == source.stat().st_size and _file_hash(snapshot) == target:
             return snapshot.stem
     return source.stem
+
+
+def ignore_steering_input(model):
+    """Zero the first-layer weights from the "ego" steering input, in both the
+    policy and value networks, so the model acts exactly as if the input
+    weren't there. Used once to carry a model trained before the steering
+    input existed (that slot was always 0, so its weights were never trained
+    and still held random starting values) over to the new observation;
+    training then learns to use the input from there."""
+    import numpy as np
+    import torch
+    from observations.rays import EGO_STEERING_INDEX
+
+    offset = 0
+    for key, space in model.observation_space.spaces.items():  # extractor order
+        if key == "ego":
+            break
+        offset += int(np.prod(space.shape))
+    column = offset + EGO_STEERING_INDEX
+    with torch.no_grad():
+        for net in (model.policy.mlp_extractor.policy_net, model.policy.mlp_extractor.value_net):
+            net[0].weight[:, column] = 0.0
+    return model
+
+
+def scale_closing_speed_weights(model, factor):
+    """Multiply the first-layer weights from every ray's closing-speed input
+    by `factor` (policy and value networks). Used to carry a "rays" model
+    over to "sliced_rays", where closing speed is divided by 40 instead of
+    20: readings halve, so doubling the weights keeps the model's decisions
+    the same for any closing speed under 20 m/s."""
+    import numpy as np
+    import torch
+
+    offset = 0
+    for key, space in model.observation_space.spaces.items():  # extractor order
+        if key == "rays":
+            break
+        offset += int(np.prod(space.shape))
+    n_rays, n_values = model.observation_space["rays"].shape
+    columns = [offset + ray * n_values + 2 for ray in range(n_rays)]  # [wall, car, closing]
+    with torch.no_grad():
+        for net in (model.policy.mlp_extractor.policy_net, model.policy.mlp_extractor.value_net):
+            net[0].weight[:, columns] *= factor
+    return model
+
+
+THROTTLE_ACTION_INDEX = 0  # actions are [throttle, steering]
+
+
+def set_throttle_noise(model, std):
+    """Set the training noise on the throttle (the spread of the random
+    exploration added to each throttle action) to `std`, keeping the
+    steering noise and the car's chosen (noise-free) actions unchanged.
+
+    The spread is learned, but on the throttle it never shrank (~0.65 on a
+    -1..1 scale): on straights throttle noise is mostly free, so nothing
+    pushed it down, while in braking zones it ruined most training episodes.
+    It can drift back up during training; check model.policy.log_std."""
+    import math
+    import torch
+
+    with torch.no_grad():
+        model.policy.log_std[THROTTLE_ACTION_INDEX] = math.log(std)
+    return model
 
 
 def snapshot_path(num_timesteps, label="", model_path=MODEL_PATH):
@@ -154,7 +234,8 @@ def main():
         started_from = find_source_snapshot()
         model = load_or_create_model(env)
         back_up_existing_model(model)
-        label = run_label(model.learning_rate)
+        throttle_noise = float(model.policy.log_std.detach()[THROTTLE_ACTION_INDEX].exp())
+        label = run_label(model.learning_rate, throttle_noise=throttle_noise)
         print(f"Starting from {started_from}; this run's label: {label}")
 
         print(f"Training on: {TRACK}")
