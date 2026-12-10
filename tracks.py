@@ -23,7 +23,9 @@ TRACK_CHOICES = TRACKS + ("mixed",)  # what config["track"] / F1_TRACK accept
 # left out: next to the real-size tracks (330 m vs 5.5-5.9 km a lap) it's a
 # toy. It can still be picked on its own (F1_TRACK=oval). The Hungaroring is
 # left out on purpose: it's the held-out test track.
-MIXED_TRACK_WEIGHTS = {"monza": 0.25, "silverstone": 0.25, "shanghai": 0.25, "spa": 0.25}
+# Monza gets extra practice: its Rettifilo chicane (a hard right-left flip
+# after the 1.1 km main straight) is the one corner runs keep losing.
+MIXED_TRACK_WEIGHTS = {"monza": 0.4, "silverstone": 0.2, "shanghai": 0.2, "spa": 0.2}
 LANE_WIDTH = 5.0  # metres, same as the oval
 
 # ---- Monza, Silverstone, Shanghai, Spa, Hungaroring -----------------------------------------

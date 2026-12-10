@@ -41,9 +41,10 @@ NEW_MODEL_KWARGS = {
 }
 # Overrides applied when continuing an existing model.
 FINETUNE_OVERRIDES = {
-    # 3e-5 for polishing: at 5e-5 sliced_rays runs stopped improving steadily
-    # and swung up and down (7068k -> 7576k got worse with no speed creep).
-    "learning_rate": 3e-5,
+    # 2e-5 for polishing a well-trained model: at 5e-5 sliced_rays runs swung
+    # up and down (7068k -> 7576k), and at 3e-5 the best model so far (8591k)
+    # lost Monza and Shanghai in the next run (9099k), so updates are smaller.
+    "learning_rate": 2e-5,
     "n_steps": 1024,
     "batch_size": 64,
     "gamma": GAMMA,

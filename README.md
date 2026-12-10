@@ -86,7 +86,7 @@ To add another observation: write a module in `observations/` with a `BASE_OBSER
 
 ## Tracks
 
-Six tracks are available (`tracks.py`). **One model drives them all.** By default (`TRACK = "mixed"`), every episode and every race picks Monza, Silverstone, Shanghai or Spa at random (1/4 each, `MIXED_TRACK_WEIGHTS` in `tracks.py`), so training keeps practising all four and the model doesn't forget one while learning another. The oval isn't in the mix: next to the real-size tracks it's a toy. It can still be used on its own with `F1_TRACK=oval`.
+Six tracks are available (`tracks.py`). **One model drives them all.** By default (`TRACK = "mixed"`), every episode and every race picks Monza, Silverstone, Shanghai or Spa at random (Monza 40%, the others 20% each, `MIXED_TRACK_WEIGHTS` in `tracks.py`; Monza gets extra practice because its Rettifilo chicane is the corner runs keep losing), so training keeps practising all four and the model doesn't forget one while learning another. The oval isn't in the mix: next to the real-size tracks it's a toy. It can still be used on its own with `F1_TRACK=oval`.
 
 **Held-out test track.** The Hungaroring is never trained on. Every evaluation still reports it, so it shows whether the model learned to drive in general or just memorised its four tracks.
 
@@ -144,7 +144,7 @@ There is one model file for every track: `ppo_f1_agent_rays.zip` (solo) and `ppo
 | (run label) | built from the settings | Added to the snapshot name, e.g. `ppo_f1_agent_rays_5544k_r150_p100_lr5e-5.zip`: ray range (`r`), off-track/crash penalty (`p`, or `c.._o..` if they differ), learning rate (`lr`), throttle training noise at the start of the run (`n`), then gamma (`g`) only if not 0.99, `rs` if training uses random start positions, and the track only if not `mixed`. Built by `run_label()` so it always describes the whole setup; nothing to edit by hand. Older snapshots use the earlier hand-typed labels. |
 | `NEW_MODEL_KWARGS` | lr `3e-4`, `ent_coef` `0.005` | PPO settings for a brand-new model. `ent_coef` keeps the car exploring; with 0 the steering noise collapses and it stops trying new moves. |
 | `RANDOM_START` | `True` | Training episodes start anywhere around the lap (every metre equally likely, 10–25 m/s) instead of on the grid, so every corner gets practised from many speeds and an early off doesn't stop the rest of the lap being trained. Evaluation always starts on the grid, so results stay comparable with earlier runs. Set in `train_agent_parallel.py`; the env option is `random_start`. |
-| `FINETUNE_OVERRIDES` | lr `3e-5`, `gamma` `GAMMA` | Settings used when continuing an existing model. Use `3e-4` while the model is still young; `1e-5` barely changes it. |
+| `FINETUNE_OVERRIDES` | lr `2e-5`, `gamma` `GAMMA` | Settings used when continuing an existing model. Use `3e-4` while the model is still young; `1e-5` barely changes it. |
 
 ### Observation details
 | Value | File | Default | Meaning |
