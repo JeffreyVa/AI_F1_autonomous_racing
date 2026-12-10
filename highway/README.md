@@ -3,13 +3,18 @@ Multi-agent reinforcement learning system for Formula 1 racing, where autonomous
 
 ## Setup
 
+On this branch the whole highway-env project lives in `highway/`. The virtual
+environment stays at the repository root. From the root:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+cd highway
 pip install -r requirements.txt
 ```
 
-All commands below assume the virtual environment is active (or prefix them with `.venv/bin/`).
+All commands below are run from inside `highway/`, with the virtual environment
+active (or prefix them with `../.venv/bin/`).
 
 ## Running things
 
